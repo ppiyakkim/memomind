@@ -23,7 +23,7 @@ const STALE_MS = 90000;
 export const clock = (localIso) => String(localIso ?? '').slice(11, 16);
 
 export const shortName = (name) => String(name ?? '')
-  .replace(/\s+(Underground|Rail|DLR|Tram)\s+(Station|Stop)$|-Underground$/i, '').trim();
+  .replace(/\s+(Underground|Rail|DLR|Tram)\s+(Station|Stop)(?=$| via )|-Underground$/i, '').trim();
 
 export function distance(a, b) {
   const rad = Math.PI / 180;
@@ -73,13 +73,18 @@ function walkCards(leg) {
 const stationId = (point) => point.naptanId
   ?? /^9[14]00\w+\d$/.exec(point.individualStopId ?? '')?.[0].replace(/^(9[14]0)0(\w+)\d$/, '$1G$2');
 
+/** "Northern", "Bus 27", or "Bus 27 / 29" when either will do. */
+export const lineName = (leg) => {
+  const names = [...new Set((leg.routeOptions ?? []).map((route) => route.name).filter(Boolean))].join(' / ');
+  return names ? `${leg.mode.id === 'bus' ? 'Bus ' : ''}${names}` : leg.mode.name;
+};
+
 function rideCards(leg) {
   const from = leg.departurePoint;
   const to = leg.arrivalPoint;
   const routes = (leg.routeOptions ?? []).filter((route) => route.name);
-  const line = [...new Set(routes.map((route) => route.name))].join(' / ') || leg.mode.name;
   const shared = {
-    mode: leg.mode.id, line, lineIds: [...new Set(routes.map((route) => route.lineIdentifier?.id).filter(Boolean))],
+    mode: leg.mode.id, line: lineName(leg), lineIds: [...new Set(routes.map((route) => route.lineIdentifier?.id).filter(Boolean))],
   };
   return [{
     ...shared, kind: 'board', stop: shortName(from.commonName), letter: from.stopLetter || '',

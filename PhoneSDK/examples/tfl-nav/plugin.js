@@ -1,6 +1,6 @@
 import { createGMPlugin } from './vendor/gm-plugin-web-sdk.esm.js';
 import {
-  buildCards, buildPaths, cardText, clock, distance, describe, hasLiveTimes, inLondon, nextBoard, parseChoices, parseRoutes, pathText,
+  buildCards, buildPaths, cardText, clock, distance, describe, hasLiveTimes, inLondon, lineName, nextBoard, parseChoices, parseRoutes, pathText,
   pickArrivals, placeFromCommand, track,
 } from './nav.js';
 import { project, roadsNear } from './map.js';
@@ -15,16 +15,6 @@ const WATCH_RETRY_MS = 30000;
 const FIX_MAX_AGE_MS = 120000;
 const MAP_STEP_METRES = 4;
 const RESUME_MS = 3 * 60 * 60 * 1000;
-const LINE_COLOURS = {
-  bakerloo: '#b36305', central: '#e32017', circle: '#ffd300', district: '#00782a', elizabeth: '#6950a1',
-  'hammersmith-city': '#f3a9bb', jubilee: '#a0a5a9', metropolitan: '#9b0056', northern: '#000000',
-  piccadilly: '#003688', victoria: '#0098d4', 'waterloo-city': '#95cdba', dlr: '#00a4a7', tram: '#84b817',
-  liberty: '#5d6061', lioness: '#faa61a', mildmay: '#0077ad', suffragette: '#5bbd72', weaver: '#823a62',
-  windrush: '#ed1b00',
-};
-const DARK_TEXT = new Set([
-  'circle', 'hammersmith-city', 'jubilee', 'victoria', 'waterloo-city', 'dlr', 'tram', 'lioness', 'suffragette',
-]);
 
 const can = (method) => !methods || methods.has(method);
 const $ = (id) => document.getElementById(id);
@@ -52,12 +42,6 @@ function el(tag, props = {}, ...children) {
 function setStatus(text, error = false) {
   $('status').textContent = text;
   $('status').classList.toggle('error', error);
-}
-
-function paintLine(node, mode, lineId) {
-  const colour = mode === 'bus' ? '#dc241f' : LINE_COLOURS[lineId] ?? '#555555';
-  node.style.setProperty('--line', colour);
-  node.style.setProperty('--line-ink', DARK_TEXT.has(lineId) ? '#10182e' : '#ffffff');
 }
 
 // --- TfL -------------------------------------------------------------------------------
@@ -223,10 +207,7 @@ function showJourneys(journeys, to) {
     el('ul', { className: 'list' }, ...usable.map((journey) => {
       const legs = journey.legs.map((leg) => {
         const walk = leg.mode.id === 'walking';
-        const route = leg.routeOptions?.[0];
-        const chip = el('span', { className: 'leg', textContent: `${walk ? 'Walk' : route?.name || leg.mode.name} ${leg.duration} min` });
-        if (!walk) paintLine(chip, leg.mode.id, route?.lineIdentifier?.id);
-        return chip;
+        return el('span', { className: walk ? 'leg' : 'leg ride', textContent: `${walk ? 'Walk' : lineName(leg)} · ${leg.duration} min` });
       });
       const fare = journey.fare?.totalCost;
       const notes = [
@@ -397,9 +378,9 @@ function renderSteps() {
   const { cards, progress } = trip;
   $('steps').replaceChildren(...cards.map((card, index) => {
     const button = el('button', { type: 'button', textContent: cardText(card), onclick: () => goTo(index) });
-    if (index < progress.index) button.className = 'done';
+    button.classList.toggle('ride', Boolean(card.mode));
+    button.classList.toggle('done', index < progress.index);
     if (index === progress.index) button.setAttribute('aria-current', 'step');
-    if (card.mode) paintLine(button, card.mode, card.lineIds[0]);
     return el('li', {}, button);
   }));
   $('alerts').replaceChildren(...cards.filter((card, index) => card.alerts?.length && index >= progress.index)

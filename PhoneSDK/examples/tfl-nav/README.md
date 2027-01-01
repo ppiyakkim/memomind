@@ -31,12 +31,12 @@ From `PhoneSDK`:
 ```sh
 node --test tools/test/tfl-nav.test.mjs
 node tools/run-browser-studio.mjs --plugin examples/tfl-nav
-node tools/build-mmpkg.mjs examples/tfl-nav dist/tfl-nav-0.4.1.mmpkg
+node tools/build-mmpkg.mjs examples/tfl-nav dist/tfl-nav-0.4.2.mmpkg
 ```
 
 The simulators report a fixed position in Shanghai, so type a London starting point there.
 
 "Hey Memo" cannot open or command this plugin: the public SDK has no wake-word or assistant API.
 Unofficial app. TfL does not allow its branding in third-party apps, so keep its name and roundel
-out of the app's name and icon. The Tube map design needs its own TfL licence; the line diagram here
+out of the app's name and icon, and do not add the official line colours. The Tube map design needs its own TfL licence; the line diagram here
 is a plain list of stops and must not be restyled to look like it.

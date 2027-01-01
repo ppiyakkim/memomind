@@ -258,6 +258,10 @@ test('without signal, old times say so and a missed timetable is not shown', () 
 
 test('a hub without a station ID still gets live times', () => {
   const ride = structuredClone(journey.legs[1]);
+  const bus = { ...ride, mode: { id: 'bus', name: 'bus' }, routeOptions: [{ name: '27' }, { name: '29' }, { name: '27' }] };
+  assert.equal(buildCards({ legs: [bus] })[0].line, 'Bus 27 / 29');
+  ride.routeOptions[0].directions = ['Battersea Power Station Underground Station via Charing Cross'];
+  assert.equal(buildCards({ legs: [ride] })[0].towards, 'Battersea Power Station via Charing Cross');
   ride.departurePoint = { individualStopId: '9100LIVSTLL0', commonName: 'Liverpool Street Station', lat: 51.518, lon: -0.081 };
   const [board] = buildCards({ legs: [ride] });
   assert.equal(board.stopId, '910GLIVSTLL');
