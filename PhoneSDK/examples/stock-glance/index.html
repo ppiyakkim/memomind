@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src https://api.twelvedata.com; object-src 'none'; base-uri 'none'">
+  <title>Stock Glance</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="plugin.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>관심종목</h1>
+      <button id="refresh" type="button" disabled>새로고침</button>
+    </header>
+    <p id="status" role="status">안경 앱에 연결하는 중</p>
+    <canvas id="screen" role="img" aria-label="안경에 표시되는 화면"></canvas>
+
+    <ul id="list"></ul>
+    <form id="add">
+      <label for="symbol">종목 코드</label>
+      <div class="field">
+        <input id="symbol" placeholder="AAPL" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="26" required>
+        <button disabled>추가</button>
+      </div>
+    </form>
+
+    <details id="settings">
+      <summary>API 키 설정</summary>
+      <form id="key-form">
+        <label for="key">Twelve Data API 키</label>
+        <div class="field">
+          <input id="key" type="password" autocomplete="off" maxlength="128" required>
+          <button disabled>저장</button>
+        </div>
+        <p class="hint">twelvedata.com에서 무료로 발급받을 수 있어요. 키는 이 플러그인의 저장소에만 보관되고, 시세를 조회할 때만 Twelve Data로 전송돼요.</p>
+      </form>
+    </details>
+    <p class="hint">안경 조작: 고개로 종목 이동, 한 번 클릭으로 상세 보기, 두 번 클릭으로 새로고침.</p>
+  </main>
+</body>
+</html>
