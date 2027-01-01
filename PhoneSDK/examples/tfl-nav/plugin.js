@@ -1,7 +1,7 @@
 import { createGMPlugin } from './vendor/gm-plugin-web-sdk.esm.js';
 import {
-  buildCards, cardText, clock, describe, hasLiveTimes, nextBoard, parseChoices, parseRoutes, pathText,
-  pickArrivals, track,
+  buildCards, cardText, clock, describe, hasLiveTimes, inLondon, nextBoard, parseChoices, parseRoutes, pathText,
+  pickArrivals, placeFromCommand, track,
 } from './nav.js';
 import { HEIGHT, WIDTH, drawHud, lz4CompressBlock, toBase64, toGray4 } from './hud.js';
 
@@ -65,7 +65,7 @@ async function tfl(path, signal) {
     if (response.ok || response.status === 300) return { status: response.status, body: await response.json() };
     throw new Error({
       400: 'TfL could not read that place. Try a station name or postcode.',
-      404: 'TfL found no route between those places.',
+      404: 'TfL found no route. This app only covers London.',
       429: 'TfL is limiting requests. Wait a minute and try again.',
     }[response.status] ?? `TfL is having trouble (HTTP ${response.status}). Try again shortly.`);
   } catch (error) {
@@ -119,9 +119,9 @@ async function currentPlace() {
   if (!can('location.getCurrentPosition')) {
     throw new Error('Location is not allowed. Type a starting point instead.');
   }
+  let fix;
   try {
-    const fix = await gm.location.getCurrentPosition({ timeoutMs: 15000 });
-    return { q: `${fix.latitude.toFixed(6)},${fix.longitude.toFixed(6)}`, label: 'Current location' };
+    fix = await gm.location.getCurrentPosition({ timeoutMs: 15000 });
   } catch (error) {
     throw new Error({
       LOCATION_SERVICE_DISABLED: 'Location is switched off on this phone. Turn it on or type a starting point.',
@@ -129,6 +129,8 @@ async function currentPlace() {
       PERMISSION_DENIED: 'Location is not allowed. Type a starting point instead.',
     }[error.code] ?? 'Could not find your location. Type a starting point instead.');
   }
+  if (!inLondon(fix)) throw new Error('You are outside London. Type a starting point in London to plan a route.');
+  return { q: `${fix.latitude.toFixed(6)},${fix.longitude.toFixed(6)}`, label: 'Current location' };
 }
 
 async function search() {
@@ -140,7 +142,7 @@ async function search() {
   setStatus('Finding routes…');
   try {
     const typed = (field) => {
-      const text = $(field).value.trim();
+      const text = placeFromCommand($(field).value);
       return chosen[field] ?? (text ? { q: text, label: text } : null);
     };
     const to = typed('to');

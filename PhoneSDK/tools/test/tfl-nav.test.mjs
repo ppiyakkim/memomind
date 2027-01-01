@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { lz4CompressBlock } from '../../examples/tfl-nav/hud.js';
 import {
-  buildCards, describe, distance, parseChoices, parseRoutes, pathText, pickArrivals, serves, track,
+  buildCards, describe, distance, inLondon, parseChoices, parseRoutes, pathText, pickArrivals, placeFromCommand,
+  serves, track,
 } from '../../examples/tfl-nav/nav.js';
 
 // Shapes and IDs below were taken from live api.tfl.gov.uk responses.
@@ -130,6 +131,20 @@ test('ambiguous places list stations first', () => {
   });
   assert.equal(field, 'to');
   assert.deepEqual(options[0], { q: '1000174', label: 'Paddington Station', rank: 0, area: 'Paddington (London) · station' });
+});
+
+test('dictated sentences become places, and plain places are untouched', () => {
+  for (const said of [
+    'Hey Memo, find me route to British Museum', 'find me a route to British Museum.', 'Navigate to British Museum',
+    'hey memo how do I get to British Museum?', 'British Museum',
+  ]) assert.equal(placeFromCommand(said), 'British Museum');
+  assert.equal(placeFromCommand('Route 66 Diner'), 'Route 66 Diner');
+  assert.equal(placeFromCommand('take me to the way to go cafe'), 'the way to go cafe');
+});
+
+test('only London is a valid start', () => {
+  assert.equal(inLondon({ latitude: 51.5033, longitude: -0.1195 }), true);
+  assert.equal(inLondon({ latitude: 37.5547, longitude: 126.9707 }), false);
 });
 
 test('path text drops characters TfL rejects but keeps coordinates', () => {

@@ -46,6 +46,7 @@ npm run pack:plugin -- examples/<relative-path> dist/<plugin-name>.mmpkg
 | `novel-reader/` | `com.memomind.example.novel-reader` | TXT/EPUB reader with glasses-side text layout and standalone illustration pages |
 | `tic-tac-toe/` | `com.memomind.demo.tictactoe` | TypeScript/Vite source project |
 | `weather/` | `com.memomind.demo.weather` | Static HTML/CSS/JavaScript |
+| `tfl-nav/` | `com.memomind.example.tfl-nav` | London navigation with live TfL arrivals on the glasses |
 | `fighter-controller/` | `com.memomind.fighter.controller` | Multi-touch GMP game controller |
 | `life-desk/` | `com.memomind.lifedesk` | Scene display and device-event demo |
 

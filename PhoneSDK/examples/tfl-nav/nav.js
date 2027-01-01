@@ -261,5 +261,16 @@ export function parseChoices(body) {
   return { field: 'to', options: [] };
 }
 
+/** Accept a dictated sentence: "Hey Memo, find me a route to the British Museum" -> "the British Museum". */
+export const placeFromCommand = (text) => text.trim().replace(
+  /^(?:(?:hey|hi)\s+memo\b[\s,.!]*)?(?:(?:please|can you|could you)\s+)*(?:(?:find|show|get|give)(?:\s+me)?(?:\s+(?:a|the))?\s+(?:route|way|directions?)|navigate(?:\s+me)?|directions?|route|take me|how do i get|i want to go)\s+to\s+(.+?)[\s.?!]*$/i,
+  '$1',
+);
+
+/** TfL plans journeys inside this box only; a fix outside it can never work as a start. */
+export const inLondon = ({ latitude, longitude }) => (
+  latitude > 51.2 && latitude < 51.75 && longitude > -0.65 && longitude < 0.4
+);
+
 /** ASP.NET rejects these characters in a URL path even when percent-encoded. */
 export const pathText = (text) => encodeURIComponent(text.replace(/[<>*%&:\\?/#+]/g, ' ').replace(/\s+/g, ' ').trim());
