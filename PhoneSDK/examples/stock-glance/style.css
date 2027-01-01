@@ -19,6 +19,9 @@ button { background: none; color: inherit; cursor: pointer; white-space: nowrap;
 button:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 2px solid var(--down); outline-offset: 2px; }
 .field input { flex: 1; min-width: 0; }
+#key-form input { width: 100%; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
+[hidden] { display: none; }
 label { display: block; margin: 1rem 0 .375rem; font-weight: 600; }
 canvas { display: block; width: 100%; border-radius: 8px; background: #000; }
 #status, .hint { color: var(--muted); font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere; }
@@ -29,6 +32,7 @@ canvas { display: block; width: 100%; border-radius: 8px; background: #000; }
 #list strong { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 #list .remove { border: 0; color: var(--muted); }
 #list .error { color: var(--muted); white-space: normal; }
+#list small { color: var(--muted); }
 .up { color: var(--up); }
 .down { color: var(--down); }
 summary { padding: .75rem 0; font-weight: 600; cursor: pointer; }

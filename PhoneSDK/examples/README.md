@@ -48,7 +48,7 @@ npm run pack:plugin -- examples/<relative-path> dist/<plugin-name>.mmpkg
 | `weather/` | `com.memomind.demo.weather` | Static HTML/CSS/JavaScript |
 | `fighter-controller/` | `com.memomind.fighter.controller` | Multi-touch GMP game controller |
 | `life-desk/` | `com.memomind.lifedesk` | Scene display and device-event demo |
-| `stock-glance/` | `com.example.stock-glance` | Stock watchlist with quotes and charts on the glasses |
+| `stock-glance/` | `com.example.stock-glance` | Stock questions by voice, watchlist and charts on the glasses |
 
 Static plugins can run directly in Desktop Studio or PhoneSDK Browser Studio.
 Build TypeScript/Vite plugins first so either tool can select their `dist/`

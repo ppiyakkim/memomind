@@ -1,5 +1,5 @@
 // Glasses screen: draws on a Canvas and packs it as one GRAY_4 tile.
-import { describeChange, formatPrice } from './market.js';
+import { describeChange, formatPrice, marketOf, providerOf } from './market.js';
 
 // 560x272 packs to 76,160 bytes, under the 81,887-byte single-tile limit, so a
 // full redraw is one atomic request. Centered on the 600x350 display.
@@ -11,8 +11,9 @@ const BRIGHT = '#fff';
 const DIM = '#aaa';
 const FAINT = '#555';
 
+const closeLabel = (date) => `${date.slice(5).replace('-', '/')} 종가`;
 // A failed refresh keeps the old quote, so its time must stay visible.
-const stamp = (notice, at) => [notice, at && `${clock(at)} 기준`].filter(Boolean).join(' · ');
+const stamp = (notice, label) => [notice, label].filter(Boolean).join(' · ');
 const clock = (at) => new Date(at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
 
 function text(ctx, value, x, y, { size = 20, weight = 400, color = BRIGHT, align = 'left', maxWidth } = {}) {
@@ -38,9 +39,11 @@ function sparkline(ctx, values, x, y, width, height, lineWidth, color) {
 }
 
 function drawList(ctx, { symbols, quotes, errors, selected, notice, marketOpen }) {
-  const times = symbols.flatMap((symbol) => quotes[symbol]?.at ?? []);
-  text(ctx, marketOpen ? '미국 장중' : '미국 장마감', 12, 26, { size: 19, color: DIM });
-  text(ctx, stamp(notice, times.length && Math.min(...times)), WIDTH - 12, 26, { size: 19, color: notice ? BRIGHT : DIM, align: 'right', maxWidth: 400 });
+  // Only intraday quotes have a meaningful time; closing prices show a date.
+  const live = symbols.filter((symbol) => !providerOf(symbol).eod);
+  const times = live.flatMap((symbol) => quotes[symbol]?.at ?? []);
+  text(ctx, !live.length ? '관심종목' : marketOpen ? '미국 장중' : '미국 장마감', 12, 26, { size: 19, color: DIM });
+  text(ctx, stamp(notice, times.length && `${clock(Math.min(...times))} 기준`), WIDTH - 12, 26, { size: 19, color: notice ? BRIGHT : DIM, align: 'right', maxWidth: 400 });
 
   const first = Math.floor(selected / ROWS) * ROWS;
   symbols.slice(first, first + ROWS).forEach((symbol, row) => {
@@ -51,54 +54,64 @@ function drawList(ctx, { symbols, quotes, errors, selected, notice, marketOpen }
       ctx.lineWidth = 2;
       ctx.strokeRect(2, top + 1, WIDTH - 4, 43);
     }
-    text(ctx, symbol, 14, baseline, { size: 25, weight: 700, maxWidth: 135 });
     const quote = quotes[symbol];
+    // Korean codes are digits, so the name identifies the row better.
+    text(ctx, (providerOf(symbol).eod && quote?.name) || symbol, 14, baseline, { size: 25, weight: 700, maxWidth: 140 });
     if (!quote) {
       text(ctx, errors[symbol] ?? '불러오는 중', WIDTH - 14, baseline, { color: DIM, align: 'right', maxWidth: 380 });
       return;
     }
     const change = describeChange(quote);
-    sparkline(ctx, quote.closes, 162, top + 10, 90, 24, 2, DIM);
-    text(ctx, formatPrice(quote.price), 408, baseline, { size: 25, align: 'right', maxWidth: 140 });
+    if (providerOf(symbol).eod) text(ctx, closeLabel(quote.date), 166, baseline, { size: 18, color: DIM, maxWidth: 92 });
+    else sparkline(ctx, quote.closes, 166, top + 10, 86, 24, 2, DIM);
+    text(ctx, formatPrice(quote.price, quote), 408, baseline, { size: 25, align: 'right', maxWidth: 140 });
     text(ctx, `${change.arrow} ${change.percent}`, WIDTH - 14, baseline, { size: 22, weight: 700, align: 'right', maxWidth: 130 });
   });
 }
 
-function drawDetail(ctx, { symbols, quotes, errors, selected, notice }) {
-  const symbol = symbols[selected];
+function drawDetail(ctx, { symbols, quotes, errors, selected, asked, notice }) {
+  const symbol = asked ?? symbols[selected];
   const quote = quotes[symbol];
-  text(ctx, symbol, 12, 30, { size: 28, weight: 700, maxWidth: 250 });
-  text(ctx, stamp(notice, quote?.at), WIDTH - 12, 28, {
-    size: 19, color: notice ? BRIGHT : DIM, align: 'right', maxWidth: 280,
+  const eod = providerOf(symbol).eod;
+  text(ctx, quote?.name || symbol, 12, 30, { size: 28, weight: 700, maxWidth: 300 });
+  text(ctx, stamp(asked ? '' : notice, quote && (eod ? closeLabel(quote.date) : `${clock(quote.at)} 기준`)), WIDTH - 12, 28, {
+    size: 19, color: notice ? BRIGHT : DIM, align: 'right', maxWidth: 230,
   });
   if (!quote) {
     text(ctx, errors[symbol] ?? '불러오는 중', WIDTH / 2, 145, { size: 24, align: 'center', maxWidth: 520 });
     return;
   }
   const change = describeChange(quote);
-  text(ctx, formatPrice(quote.price), 12, 102, { size: 58, weight: 600, maxWidth: 270 });
+  text(ctx, formatPrice(quote.price, quote), 12, 102, { size: 58, weight: 600, maxWidth: 270 });
   text(ctx, `${change.arrow} ${change.amount} (${change.percent})`, 12, 142, { size: 25, weight: 700, maxWidth: 270 });
-  text(ctx, [quote.exchange, quote.currency, quote.date].filter(Boolean).join(' · '), 12, 176, { size: 18, color: DIM, maxWidth: 270 });
+  text(ctx, [symbol, quote.exchange, quote.currency, !eod && quote.date].filter(Boolean).join(' · '), 12, 176, { size: 18, color: DIM, maxWidth: 270 });
 
   sparkline(ctx, quote.closes, 304, 56, 240, 100, 3, BRIGHT);
-  text(ctx, `최근 ${quote.closes.length}거래일`, 544, 182, { size: 17, color: DIM, align: 'right' });
+  // The open-data license requires naming the source.
+  const source = marketOf(symbol) === 'KR' ? '금융위원회 · ' : '';
+  text(ctx, `${source}최근 ${quote.closes.length}거래일`, 544, 182, { size: 17, color: DIM, align: 'right' });
 
   ctx.fillStyle = FAINT;
   ctx.fillRect(12, 197, WIDTH - 24, 2);
   [['시가', quote.open], ['고가', quote.high], ['저가', quote.low], ['전일', quote.previousClose]].forEach(([label, value], index) => {
     const x = 12 + index * 136;
     text(ctx, label, x, 224, { size: 18, color: DIM });
-    text(ctx, formatPrice(value), x, 254, { size: 24, maxWidth: 126 });
+    text(ctx, formatPrice(value, quote), x, 254, { size: 24, maxWidth: 126 });
   });
 }
 
 export function draw(ctx, state) {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
-  if (!state.hasKey || !state.symbols.length) {
-    const message = state.hasKey ? '휴대폰에서 종목을 추가하세요' : '휴대폰에서 API 키를 입력하세요';
-    text(ctx, message, WIDTH / 2, HEIGHT / 2 + 8, { size: 26, align: 'center' });
-  } else if (state.detail) drawDetail(ctx, state);
+  const center = (title, hint) => {
+    text(ctx, title, WIDTH / 2, 130, { size: 28, weight: 600, align: 'center', maxWidth: 520 });
+    text(ctx, hint, WIDTH / 2, 172, { size: 20, color: DIM, align: 'center', maxWidth: 520 });
+  };
+  if (state.prompt) center(state.prompt.title, state.prompt.hint);
+  else if (!state.hasKey) center('휴대폰에서 API 키를 입력하세요', '모든 키는 무료로 발급받을 수 있어요');
+  else if (state.asked) drawDetail(ctx, state);
+  else if (!state.symbols.length) center('관심종목이 없어요', '버튼을 길게 눌러 주가를 물어보세요');
+  else if (state.detail) drawDetail(ctx, state);
   else drawList(ctx, state);
 }
 

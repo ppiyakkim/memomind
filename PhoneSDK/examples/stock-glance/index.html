@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src https://api.twelvedata.com; object-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src https://api.twelvedata.com https://apis.data.go.kr https://www.alphavantage.co https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'none'">
   <title>Stock Glance</title>
   <link rel="stylesheet" href="style.css">
   <script type="module" src="plugin.js"></script>
@@ -17,27 +17,44 @@
     <p id="status" role="status">안경 앱에 연결하는 중</p>
     <canvas id="screen" role="img" aria-label="안경에 표시되는 화면"></canvas>
 
-    <ul id="list"></ul>
-    <form id="add">
-      <label for="symbol">종목 코드</label>
+    <form id="ask">
+      <label for="question">종목 찾기 또는 질문</label>
       <div class="field">
-        <input id="symbol" placeholder="AAPL" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="26" required>
-        <button disabled>추가</button>
+        <input id="question" placeholder="삼성전자 주가 얼마야?" autocomplete="off" spellcheck="false" maxlength="200" required>
+        <button disabled>조회</button>
       </div>
     </form>
+    <div class="actions">
+      <button id="speak" type="button" disabled>안경에 말하기</button>
+      <button id="keep" type="button" hidden>관심종목에 추가</button>
+    </div>
+
+    <ul id="list"></ul>
 
     <details id="settings">
-      <summary>API 키 설정</summary>
+      <summary>무료 API 키 설정</summary>
       <form id="key-form">
-        <label for="key">Twelve Data API 키</label>
-        <div class="field">
-          <input id="key" type="password" autocomplete="off" maxlength="128" required>
+        <p class="hint">필요한 것만 넣으세요. 키는 이 플러그인의 저장소에만 보관되고 해당 서비스로만 전송돼요.</p>
+        <label for="key-gemini">질문하기: Gemini</label>
+        <input id="key-gemini" type="password" autocomplete="off" maxlength="256">
+        <p class="hint">aistudio.google.com에서 발급. 무료 티어에서는 질문한 음성과 글이 Google 서비스 개선에 쓰일 수 있어요.</p>
+        <label for="key-kr">한국 주식: 공공데이터포털</label>
+        <input id="key-kr" type="password" autocomplete="off" maxlength="256">
+        <p class="hint">data.go.kr에서 금융위원회_주식시세정보를 활용신청하세요. 실시간이 아니라 다음 영업일 오후에 나오는 종가예요.</p>
+        <label for="key-twelve">미국 주식: Twelve Data</label>
+        <input id="key-twelve" type="password" autocomplete="off" maxlength="256">
+        <p class="hint">twelvedata.com에서 발급. 장중 5분마다 갱신돼요.</p>
+        <label for="key-alpha">런던, 토론토, 독일, 인도, 중국: Alpha Vantage</label>
+        <input id="key-alpha" type="password" autocomplete="off" maxlength="256">
+        <p class="hint">alphavantage.co에서 발급. 하루 25회까지, 종가 기준이에요.</p>
+        <div class="actions">
           <button disabled>저장</button>
+          <button id="clear-keys" type="button" disabled>키 모두 지우기</button>
         </div>
-        <p class="hint">twelvedata.com에서 무료로 발급받을 수 있어요. 키는 이 플러그인의 저장소에만 보관되고, 시세를 조회할 때만 Twelve Data로 전송돼요.</p>
       </form>
     </details>
-    <p class="hint">안경 조작: 고개로 종목 이동, 한 번 클릭으로 상세 보기, 두 번 클릭으로 새로고침.</p>
+    <p class="hint">안경 조작: 길게 눌러 질문, 고개로 종목 이동, 한 번 클릭으로 상세 보기, 두 번 클릭으로 새로고침.</p>
+    <p class="hint">한국 시세 출처: 금융위원회 주식시세정보. 정보 제공용이며 투자 권유가 아니에요.</p>
   </main>
 </body>
 </html>
