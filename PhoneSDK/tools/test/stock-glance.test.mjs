@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { MarketError, RELAY, describeChange, fetchQuotes, findCompany, formatPrice } from '../../examples/stock-glance/market.js';
-import { lookup } from '../../examples/stock-glance/ask.js';
+import { companyIn, lookup } from '../../examples/stock-glance/ask.js';
+import { setLanguage, t as translate } from '../../examples/stock-glance/lang.js';
 import { packGray4 } from '../../examples/stock-glance/screen.js';
 import { GET, parseChart, pickNews, shortName } from '../../examples/stock-glance-relay/api/stock.mjs';
 
@@ -18,7 +19,7 @@ test('relay reports the last completed session, never a price still moving', () 
   const session = { start: START, end: START + 6 * 3600 };
   const closes = [100, null, 110, 121];
   const during = parseChart(chart(closes, session), START + 3600);
-  assert.deepEqual([during.price, during.previousClose, during.date], [110, 100, '2026-12-30']);
+  assert.deepEqual([during.name, during.price, during.previousClose, during.date], ['Example Motor', 110, 100, '2026-12-30']);
   const after = parseChart(chart(closes, session), session.end + 3600);
   assert.deepEqual([after.price, after.previousClose, after.date, after.closes], [121, 110, '2026-12-31', [100, 110, 121]]);
   // Sydney's session starts on the previous UTC day; the date must be local.
@@ -79,9 +80,9 @@ test('watchlist separates unknown, broken and unreachable symbols', async () => 
   const { quotes, errors } = await fetchQuotes(['A', 'BAD', 'NOPE', 'DOWN'], async () => json(body));
   assert.equal(quotes.A.price, 110);
   assert.deepEqual(Object.keys(errors), ['BAD', 'NOPE', 'DOWN']);
-  assert.match(errors.NOPE, /찾을 수 없/);
+  assert.match(errors.NOPE, /not found/);
   const offline = await fetchQuotes(['A'], async () => { throw new Error('x'); });
-  assert.match(offline.errors.A, /연결할 수 없/);
+  assert.match(offline.errors.A, /Cannot reach/);
   await assert.rejects(findCompany('A', async () => json({}, 502)), MarketError);
 });
 
@@ -107,16 +108,19 @@ test('tickers and English names need no key; Korean does', async () => {
   const { calls, fetchImpl } = server({ toyota: ['TM', 'Toyota Motor Corporation'] });
   assert.equal((await lookup({ text: 'toyota' }, '', fetchImpl)).symbol, 'TM');
   assert.deepEqual(calls, ['toyota']);
-  await assert.rejects(lookup({ text: '도요타' }, '', fetchImpl), /Gemini 키가 필요/);
-  await assert.rejects(lookup({ text: 'zzzz' }, '', fetchImpl), /찾을 수 없/);
+  assert.equal((await lookup({ text: 'How much is toyota?' }, '', fetchImpl)).symbol, 'TM');
+  assert.deepEqual(['Tesla stock price', "What's Apple's share price?", 'news about Nestle', 'What is the price of BP', 'the home depot'].map(companyIn),
+    ['Tesla', 'Apple', 'Nestle', 'BP', 'the home depot']);
+  await assert.rejects(lookup({ text: '도요타' }, '', fetchImpl), /needs a Gemini key/);
+  await assert.rejects(lookup({ text: 'zzzz' }, '', fetchImpl), /not found/);
 });
 
 test('unclear questions and Gemini failures give clear errors', async () => {
   const ask = (reply) => lookup({ text: '오늘 날씨 어때?' }, 'k', server({}, reply).fetchImpl);
-  await assert.rejects(ask(gemini({ found: false })), /알아듣지 못/);
-  await assert.rejects(ask(json({ candidates: [] })), /이해하지 못/);
-  await assert.rejects(ask(json({}, 429)), /한도/);
-  await assert.rejects(ask(json({ error: { details: [{ reason: 'API_KEY_INVALID' }] } }, 400)), /Gemini 키/);
+  await assert.rejects(ask(gemini({ found: false })), /which company/);
+  await assert.rejects(ask(json({ candidates: [] })), /understand/);
+  await assert.rejects(ask(json({}, 429)), /limit/);
+  await assert.rejects(ask(json({ error: { details: [{ reason: 'API_KEY_INVALID' }] } }, 400)), /Gemini key/);
 });
 
 test('formats prices, changes and GRAY_4 pixels', () => {
@@ -126,4 +130,24 @@ test('formats prices, changes and GRAY_4 pixels', () => {
   assert.deepEqual(change(100, 100, 'USD'), ['–', '0.00', '0.00%']);
   assert.equal(formatPrice(3627, { price: 3627, currency: 'JPY' }), '3,627');
   assert.deepEqual([...packGray4(Uint8ClampedArray.of(255, 255, 255, 255, 0, 0, 0, 255))], [0xf0]);
+});
+
+test('English is the default and every interface text has a Korean translation', async () => {
+  const read = (name) => readFile(new URL(`../../examples/stock-glance/${name}`, import.meta.url), 'utf8');
+  const html = await read('index.html');
+  const body = html.slice(html.indexOf('<main>')).replace(/<option[^]*?<\/option>/g, '');
+  const source = (await Promise.all(['plugin.js', 'screen.js', 'ask.js', 'market.js'].map(read))).join('\n');
+  const texts = [
+    ...[...body.matchAll(/>([^<>]*\w[^<>]*)</g)].map(([, text]) => text.trim()),
+    ...[...body.matchAll(/(?:placeholder|aria-label)="([^"]+)"/g)].map(([, text]) => text),
+    ...[...source.matchAll(/(?:\bt|setStatus|setPrompt|center|MarketError)\('([^']+)'/g)].map(([, text]) => text),
+  ];
+  assert.ok(texts.length > 40);
+  assert.equal(translate('Gemini error (500)'), 'Gemini error (500)');
+  setLanguage('ko');
+  try {
+    assert.equal(translate('Gemini error (500)'), 'Gemini 오류 (500)');
+    assert.deepEqual(texts.filter((text) => !/[가-힣]/.test(translate(text))), []);
+  } finally { setLanguage('en'); }
+  assert.ok(!/[가-힣]/.test(source));
 });

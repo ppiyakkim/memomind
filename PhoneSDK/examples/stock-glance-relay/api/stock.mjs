@@ -37,7 +37,7 @@ export function parseChart(payload, now = Date.now() / 1000) {
   if (bars.length < 2) return null;
   const last = bars.at(-1);
   return {
-    name: meta.longName || meta.shortName || meta.symbol,
+    name: shortName(meta.longName || meta.shortName || meta.symbol),
     exchange: meta.fullExchangeName ?? '',
     currency: meta.currency ?? '',
     price: last.close,

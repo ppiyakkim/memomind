@@ -1,4 +1,5 @@
 // Glasses screen: draws on a Canvas and packs it as one GRAY_4 tile.
+import { locale, t } from './lang.js';
 import { describeChange, formatPrice } from './market.js';
 
 // 560x272 packs to 76,160 bytes, under the 81,887-byte single-tile limit, so a
@@ -11,7 +12,7 @@ const BRIGHT = '#fff';
 const DIM = '#aaa';
 const FAINT = '#555';
 
-const closeLabel = (date) => `${date.slice(5).replace('-', '/')} 종가`;
+const closeLabel = (date) => `${new Date(date).toLocaleDateString(locale(), { month: 'short', day: 'numeric', timeZone: 'UTC' })} ${t('close')}`;
 function text(ctx, value, x, y, { size = 20, weight = 400, color = BRIGHT, align = 'left', maxWidth } = {}) {
   ctx.font = `${weight} ${size}px system-ui, sans-serif`;
   ctx.fillStyle = color;
@@ -57,8 +58,8 @@ function wrap(ctx, value, width, lines = 1) {
 }
 
 function drawList(ctx, { symbols, quotes, errors, selected, notice }) {
-  text(ctx, '관심종목 종가', 12, 26, { size: 19, color: DIM });
-  text(ctx, notice, WIDTH - 12, 26, { size: 19, align: 'right', maxWidth: 300 });
+  text(ctx, `${t('Watchlist')} · ${t('last close')}`, 12, 26, { size: 19, color: DIM });
+  text(ctx, t(notice), WIDTH - 12, 26, { size: 19, align: 'right', maxWidth: 300 });
   const first = Math.floor(selected / ROWS) * ROWS;
   symbols.slice(first, first + ROWS).forEach((symbol, row) => {
     const top = 40 + row * 46;
@@ -74,7 +75,7 @@ function drawList(ctx, { symbols, quotes, errors, selected, notice }) {
     const [label] = wrap(ctx, (/^\d/.test(symbol) && quote?.name) || symbol, 150);
     text(ctx, label, 14, baseline, { size: 25, weight: 700 });
     if (!quote) {
-      text(ctx, errors[symbol] ?? '불러오는 중', WIDTH - 14, baseline, { color: DIM, align: 'right', maxWidth: 370 });
+      text(ctx, t(errors[symbol] ?? 'Loading'), WIDTH - 14, baseline, { color: DIM, align: 'right', maxWidth: 370 });
       return;
     }
     const change = describeChange(quote);
@@ -99,8 +100,8 @@ function drawNews(ctx, symbol, quote, news) {
   ctx.fillStyle = FAINT;
   ctx.fillRect(12, 74, WIDTH - 24, 2);
   if (!news?.length) {
-    const message = news === undefined ? '뉴스를 불러오는 중' : news ? '관련 뉴스가 없어요' : '뉴스를 불러오지 못했어요';
-    text(ctx, message, WIDTH / 2, 180, { size: 20, color: DIM, align: 'center' });
+    const message = news === undefined ? 'Loading news' : news ? 'No related news' : 'Could not load news';
+    text(ctx, t(message), WIDTH / 2, 180, { size: 20, color: DIM, align: 'center' });
     return;
   }
   news.slice(0, 4).forEach(({ title }, index) => {
@@ -115,17 +116,17 @@ function drawNews(ctx, symbol, quote, news) {
 function drawChart(ctx, symbol, quote, notice) {
   const change = describeChange(quote);
   drawName(ctx, quote.name || symbol, 300);
-  text(ctx, [notice, closeLabel(quote.date)].filter(Boolean).join(' · '), WIDTH - 12, 28, { size: 19, color: DIM, align: 'right', maxWidth: 230 });
+  text(ctx, [t(notice), closeLabel(quote.date)].filter(Boolean).join(' · '), WIDTH - 12, 28, { size: 19, color: DIM, align: 'right', maxWidth: 230 });
   text(ctx, formatPrice(quote.price, quote), 12, 102, { size: 58, weight: 600, maxWidth: 270 });
   text(ctx, `${change.arrow} ${change.amount} (${change.percent})`, 12, 142, { size: 25, weight: 700, maxWidth: 270 });
   text(ctx, [symbol, quote.exchange, quote.currency].filter(Boolean).join(' · '), 12, 176, { size: 18, color: DIM, maxWidth: 270 });
   sparkline(ctx, quote.closes, 304, 56, 240, 100, 3, BRIGHT);
-  text(ctx, `최근 ${quote.closes.length}거래일`, 544, 182, { size: 17, color: DIM, align: 'right' });
+  text(ctx, `${quote.closes.length} ${t('sessions')}`, 544, 182, { size: 17, color: DIM, align: 'right' });
   ctx.fillStyle = FAINT;
   ctx.fillRect(12, 197, WIDTH - 24, 2);
-  [['시가', quote.open], ['고가', quote.high], ['저가', quote.low], ['전일', quote.previousClose]].forEach(([label, value], index) => {
+  [['Open', quote.open], ['High', quote.high], ['Low', quote.low], ['Previous', quote.previousClose]].forEach(([label, value], index) => {
     const x = 12 + index * 136;
-    text(ctx, label, x, 224, { size: 18, color: DIM });
+    text(ctx, t(label), x, 224, { size: 18, color: DIM });
     text(ctx, formatPrice(value, quote), x, 254, { size: 24, maxWidth: 126 });
   });
 }
@@ -134,15 +135,15 @@ export function draw(ctx, state) {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
   const center = (title, hint) => {
-    text(ctx, title, WIDTH / 2, 130, { size: 28, weight: 600, align: 'center', maxWidth: 520 });
-    text(ctx, hint, WIDTH / 2, 172, { size: 20, color: DIM, align: 'center', maxWidth: 520 });
+    text(ctx, t(title), WIDTH / 2, 130, { size: 28, weight: 600, align: 'center', maxWidth: 520 });
+    text(ctx, t(hint), WIDTH / 2, 172, { size: 20, color: DIM, align: 'center', maxWidth: 520 });
   };
   const symbol = state.asked ?? state.symbols[state.selected];
   const quote = state.quotes[symbol];
   if (state.prompt) center(state.prompt.title, state.prompt.hint);
-  else if (!symbol) center('관심종목이 없어요', '버튼을 길게 눌러 회사를 물어보세요');
+  else if (!symbol) center('Your watchlist is empty', 'Long press to ask about a company');
   else if (state.view === 'list') drawList(ctx, state);
-  else if (!quote) center(symbol, state.errors[symbol] ?? '불러오는 중');
+  else if (!quote) center(symbol, state.errors[symbol] ?? 'Loading');
   else if (state.view === 'news') drawNews(ctx, symbol, quote, state.news[symbol]?.items);
   else drawChart(ctx, symbol, quote, state.notice);
 }

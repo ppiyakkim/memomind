@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,42 +11,47 @@
 <body>
   <main>
     <header>
-      <h1>관심종목</h1>
-      <button id="refresh" type="button" disabled>새로고침</button>
+      <h1>Watchlist</h1>
+      <button id="refresh" type="button" disabled>Refresh</button>
     </header>
-    <p id="status" role="status">안경 앱에 연결하는 중</p>
-    <canvas id="screen" role="img" aria-label="안경에 표시되는 화면"></canvas>
+    <p id="status" data-live role="status">Connecting to the glasses app</p>
+    <canvas id="screen" role="img" aria-label="Glasses screen"></canvas>
 
     <form id="ask">
-      <label for="question">회사 찾기 또는 질문</label>
+      <label for="question">Find or ask about a company</label>
       <div class="field">
-        <input id="question" placeholder="도요타 주가 얼마야?" autocomplete="off" spellcheck="false" maxlength="200" required>
-        <button disabled>조회</button>
+        <input id="question" placeholder="How much is Toyota?" autocomplete="off" spellcheck="false" maxlength="200" required>
+        <button disabled>Search</button>
       </div>
     </form>
     <div class="actions">
-      <button id="speak" type="button" disabled>안경에 말하기</button>
-      <button id="keep" type="button" hidden>관심종목에 추가</button>
+      <button id="speak" type="button" disabled>Ask through the glasses</button>
+      <button id="keep" type="button" hidden>Add to watchlist</button>
     </div>
 
-    <ul id="news" aria-label="주요 뉴스"></ul>
-    <ul id="list" aria-label="관심종목"></ul>
+    <ul id="news" data-live aria-label="Top news"></ul>
+    <ul id="list" data-live aria-label="Watchlist"></ul>
 
+    <label for="language">Language</label>
+    <select id="language" data-live>
+      <option value="en">English</option>
+      <option value="ko" lang="ko">한국어</option>
+    </select>
     <details id="settings">
-      <summary>한글과 음성 검색 설정</summary>
+      <summary>Voice search settings</summary>
       <form id="key-form">
-        <p class="hint">티커와 영어 회사명은 키 없이 찾을 수 있어요. 한글이나 음성으로 물으려면 aistudio.google.com에서 무료 Gemini 키를 받아 넣으세요.</p>
-        <label for="key">Gemini 키</label>
+        <p class="hint">Typing a ticker or an English company name needs no key. To ask by voice or in another language, get a free Gemini key at aistudio.google.com.</p>
+        <label for="key">Gemini key</label>
         <input id="key" type="password" autocomplete="off" maxlength="256" required>
-        <p class="hint">키는 이 플러그인의 저장소에만 보관되고 Google로만 전송돼요. 무료 티어에서는 질문한 음성과 글이 Google 서비스 개선에 쓰일 수 있어요.</p>
+        <p class="hint">The key stays in this plugin and is sent only to Google. On the free tier, Google may use and review your questions to improve its products.</p>
         <div class="actions">
-          <button disabled>저장</button>
-          <button id="clear-key" type="button" disabled>키 지우기</button>
+          <button disabled>Save</button>
+          <button id="clear-key" type="button" disabled>Remove key</button>
         </div>
       </form>
     </details>
-    <p class="hint">안경 조작: 길게 눌러 질문, 고개로 종목 이동, 한 번 클릭으로 뉴스와 차트 보기, 두 번 클릭으로 새로고침.</p>
-    <p class="hint">시세와 뉴스: Yahoo Finance. 마지막 거래일 종가이며 지연되거나 틀릴 수 있어요. 투자 권유가 아니에요.</p>
+    <p class="hint">Glasses: long press to ask, turn your head to change company, click for news and chart, double click to refresh.</p>
+    <p class="hint">Prices and news: Yahoo Finance. Prices are the last close and may be late or wrong. Not investment advice.</p>
   </main>
 </body>
 </html>

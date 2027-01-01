@@ -1,12 +1,13 @@
-// Market data from the stock-glance-relay function, and its formatting.
-// Change the address here and in the index.html CSP after deploying the relay.
+// Market data from the local stock-glance-relay, and its formatting.
+// The address must match connect-src in index.html.
 export const RELAY = 'http://127.0.0.1:8787/api/stock';
 export const MAX_SYMBOLS = 8; // the relay's limit per request
 export const REFRESH_MS = 60 * 60_000; // closing prices change once a day per market
 
+// Messages are English; the page translates them when it shows them.
 export class MarketError extends Error {}
-export const NOT_FOUND = '종목을 찾을 수 없어요';
-const UNAVAILABLE = '시세 서버에 연결할 수 없어요';
+export const NOT_FOUND = 'Company not found';
+const UNAVAILABLE = 'Cannot reach the quote server';
 
 async function ask(params, fetchImpl) {
   try {
@@ -18,7 +19,7 @@ async function ask(params, fetchImpl) {
 
 function checkQuote(quote) {
   const numbers = [quote?.price, quote?.previousClose, quote?.open, quote?.high, quote?.low, ...(quote?.closes ?? [NaN])];
-  if (!numbers.every(Number.isFinite) || quote.previousClose <= 0) throw new MarketError('시세 데이터가 올바르지 않아요');
+  if (!numbers.every(Number.isFinite) || quote.previousClose <= 0) throw new MarketError('The quote data is invalid');
   return { ...quote, at: Date.now() };
 }
 

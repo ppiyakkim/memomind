@@ -3,6 +3,7 @@ import { opusRecordingToWav } from './vendor/recording-playback.js';
 import { compressLz4 } from './lz4.js';
 import { MAX_SYMBOLS, MarketError, REFRESH_MS, describeChange, fetchQuotes, findCompany, formatPrice } from './market.js';
 import { lookup } from './ask.js';
+import { locale, setLanguage, t } from './lang.js';
 import { GEOMETRY, HEIGHT, WIDTH, draw, packGray4 } from './screen.js';
 
 const gm = createGMPlugin();
@@ -68,14 +69,14 @@ async function present() {
     } catch (error) {
       pageReady = false;
       if (epoch !== connectionEpoch) dirty = true; // reconnected while sending
-      else setStatus(`안경에 표시하지 못했어요 (${error.code ?? 'ERROR'})`);
+      else setStatus(`Could not draw on the glasses (${error.code ?? 'ERROR'})`);
     }
   }
   presenting = false;
 }
 
 // ---- Rendering ----
-function setStatus(message) { $('status').textContent = message; }
+function setStatus(message) { $('status').textContent = t(message); }
 
 function element(tag, className, content) {
   const node = document.createElement(tag);
@@ -95,18 +96,18 @@ function renderList() {
     if (quote) {
       const change = describeChange(quote);
       const tone = change.direction > 0 ? 'up' : change.direction < 0 ? 'down' : '';
-      open.append(element('small', '', `${quote.date} 종가`));
+      open.append(element('small', '', `${quote.date} ${t('close')}`));
       open.append(element('span', '', formatPrice(quote.price, quote)), element('span', tone, `${change.arrow} ${change.percent}`));
-    } else open.append(element('span', 'error', state.errors[symbol] ?? '불러오는 중'));
+    } else open.append(element('span', 'error', t(state.errors[symbol] ?? 'Loading')));
     open.addEventListener('click', () => {
       const same = state.view !== 'list' && !state.asked && state.selected === index;
       state.asked = null;
       state.selected = index;
       show(same ? 'list' : 'news');
     });
-    const remove = element('button', 'remove', '삭제');
+    const remove = element('button', 'remove', t('Remove'));
     remove.type = 'button';
-    remove.setAttribute('aria-label', `${symbol} 삭제`);
+    remove.setAttribute('aria-label', `${t('Remove')} ${symbol}`);
     remove.addEventListener('click', () => void removeSymbol(symbol));
     row.append(open, remove);
     return row;
@@ -120,7 +121,7 @@ function render() {
   const items = (state.view !== 'list' && state.news[symbol]?.items) || [];
   $('news').replaceChildren(...items.map(({ title, publisher, at }) => {
     const row = element('li', '', title);
-    row.append(element('small', '', `${publisher} · ${new Date(at).toLocaleDateString('ko-KR')}`));
+    row.append(element('small', '', `${publisher} · ${new Date(at).toLocaleDateString(locale())}`));
     return row;
   }));
   draw(ctx, state);
@@ -132,7 +133,7 @@ async function save(key, value) {
   try {
     await gm.storage.set(key, value);
   } catch (error) {
-    setStatus(`저장하지 못했어요 (${error.code ?? 'ERROR'})`);
+    setStatus(`Could not save (${error.code ?? 'ERROR'})`);
   }
 }
 
@@ -156,15 +157,15 @@ async function load() {
     if (quotes[symbol]) state.quotes[symbol] = { ...quotes[symbol], name: state.quotes[symbol]?.name || quotes[symbol].name };
     else state.errors[symbol] = errors[symbol];
   }
-  state.notice = state.symbols.some((symbol) => state.errors[symbol] && state.quotes[symbol]) ? '갱신 실패' : '';
+  state.notice = state.symbols.some((symbol) => state.errors[symbol] && state.quotes[symbol]) ? 'Update failed' : '';
   const failed = [...new Set(Object.values(errors))];
-  setStatus(failed.join(' / ') || `${new Date().toLocaleTimeString('ko-KR')}에 갱신했어요`);
+  setStatus(failed.map(t).join(' / ') || `${t('Updated')} ${new Date().toLocaleTimeString(locale())}`);
   render();
   await saveQuotes();
 }
 
 function refresh() {
-  if (Date.now() - triedAt < 60_000 && !Object.keys(state.errors).length) return setStatus('이미 최신 종가예요');
+  if (Date.now() - triedAt < 60_000 && !Object.keys(state.errors).length) return setStatus('Prices are up to date');
   void load();
 }
 
@@ -190,7 +191,7 @@ async function loadNews(symbol) {
 // ---- Questions ----
 let question = 0; // a newer question or a cancel makes older answers stale
 let recording = null;
-const RETRY = '길게 눌러 다시 묻기 · 한 번 클릭해 돌아가기';
+const RETRY = 'Long press to ask again · Click to go back';
 
 function setPrompt(title, hint = '') {
   state.prompt = title ? { title, hint } : null;
@@ -207,7 +208,7 @@ function cancelQuestion() {
 }
 
 async function answer(input, id) {
-  setPrompt('찾는 중', input.text ?? '');
+  setPrompt('Searching', input.text ?? '');
   try {
     const { symbol, quote, news } = await lookup(input, geminiKey);
     if (id !== question || closed) return;
@@ -228,9 +229,9 @@ async function answer(input, id) {
 function failQuestion(error, id) {
   if (id !== question || closed) return;
   const message = error instanceof MarketError ? error.message
-    : error.code === 'PERMISSION_DENIED' ? '마이크 권한이 필요해요'
-      : ['CAPABILITY_UNAVAILABLE', 'METHOD_NOT_FOUND'].includes(error.code) ? '이 기기에서는 마이크를 쓸 수 없어요'
-        : `질문을 처리하지 못했어요 (${error.code ?? 'ERROR'})`;
+    : error.code === 'PERMISSION_DENIED' ? 'Microphone permission is needed'
+      : ['CAPABILITY_UNAVAILABLE', 'METHOD_NOT_FOUND'].includes(error.code) ? 'No microphone on this device'
+        : `Could not process the question (${error.code ?? 'ERROR'})`;
   setStatus(message);
   setPrompt(message, RETRY);
 }
@@ -240,8 +241,8 @@ async function listen() {
   question += 1;
   const id = question;
   state.asked = null;
-  if (!geminiKey) return failQuestion(new MarketError('휴대폰에서 Gemini 키를 입력하세요'), id);
-  setPrompt('마이크 준비 중');
+  if (!geminiKey) return failQuestion(new MarketError('Add a Gemini key on your phone'), id);
+  setPrompt('Preparing the microphone');
   try {
     const session = await gm.audio.openRecording({
       pickupMode: 'frontFocus', noiseReduction: true, maxDurationMs: 6000,
@@ -249,7 +250,7 @@ async function listen() {
     });
     if (id !== question) return void session.stop().catch(() => {});
     recording = session;
-    setPrompt('듣고 있어요', '예: 도요타 주가 얼마야? · 클릭하면 바로 찾기');
+    setPrompt('Listening', 'Try "Toyota stock price" · Click when done');
   } catch (error) {
     failQuestion(error, id);
   }
@@ -260,7 +261,7 @@ async function finishListening() {
   const id = question;
   if (!session) return;
   recording = null;
-  setPrompt('찾는 중');
+  setPrompt('Searching');
   try {
     const wav = await opusRecordingToWav(await session.stop());
     const wavBase64 = toBase64(new Uint8Array(await wav.arrayBuffer()));
@@ -288,7 +289,7 @@ $('ask').addEventListener('submit', (event) => {
 });
 $('speak').addEventListener('click', () => void listen());
 $('keep').addEventListener('click', async () => {
-  if (state.symbols.length >= MAX_SYMBOLS) return setStatus(`관심종목은 ${MAX_SYMBOLS}개까지 추가할 수 있어요`);
+  if (state.symbols.length >= MAX_SYMBOLS) return setStatus('The watchlist is full');
   state.symbols = [...state.symbols, state.asked];
   state.selected = state.symbols.length - 1;
   state.asked = null;
@@ -298,12 +299,14 @@ $('keep').addEventListener('click', async () => {
   await saveQuotes();
 });
 
+function showKeyState() { $('key').placeholder = geminiKey ? t('Saved. Enter a new key to replace it') : ''; }
+
 async function setKey(value) {
   geminiKey = value;
   $('key').value = '';
-  $('key').placeholder = value ? '저장됨. 바꾸려면 새 키를 입력하세요' : '';
+  showKeyState();
   $('settings').open = !value;
-  setStatus(value ? 'Gemini 키를 저장했어요' : 'Gemini 키를 지웠어요');
+  setStatus(value ? 'Gemini key saved' : 'Gemini key removed');
   await save('stocks.geminiKey', value);
 }
 $('key-form').addEventListener('submit', (event) => {
@@ -312,6 +315,18 @@ $('key-form').addEventListener('submit', (event) => {
 });
 $('clear-key').addEventListener('click', () => void setKey(''));
 $('refresh').addEventListener('click', refresh);
+
+function applyLanguage(language) {
+  $('language').value = language;
+  setLanguage(language, document.querySelector('main'));
+  showKeyState();
+}
+$('language').addEventListener('change', ({ target }) => {
+  applyLanguage(target.value);
+  setStatus('');
+  render();
+  void save('stocks.language', target.value);
+});
 
 // ---- Glasses input ----
 function move(step) {
@@ -337,7 +352,7 @@ gm.device.onConnection((event) => {
   connectionEpoch += 1;
   pageReady = false;
   if (connected) void present();
-  else setStatus('안경 연결이 끊겼어요');
+  else setStatus('Glasses disconnected');
 });
 
 gm.on('runtime.lifecycleChanged', ({ state: lifecycle }) => {
@@ -354,18 +369,18 @@ async function start() {
     if (Array.isArray(symbols)) state.symbols = symbols;
     state.quotes = (await read('stocks.quotes')) ?? {};
     geminiKey = (await read('stocks.geminiKey')) ?? '';
+    applyLanguage((await read('stocks.language')) ?? 'en');
   } catch (error) {
-    setStatus(`시작하지 못했어요 (${error.code ?? 'ERROR'}). 권한을 확인하고 다시 여세요`);
+    setStatus(`Could not start. Check permissions and reopen (${error.code ?? 'ERROR'})`);
     return;
   }
   for (const button of document.querySelectorAll('button')) button.disabled = false;
-  if (geminiKey) $('key').placeholder = '저장됨. 바꾸려면 새 키를 입력하세요';
-  setStatus('저장된 종가를 보여주는 중');
+  setStatus('Showing saved prices');
   render();
   try {
     await gm.device.subscribeEvents(['button', 'imuGesture', 'connection']);
   } catch {
-    setStatus('안경 조작 권한이 없어요. 휴대폰에서 종목을 눌러 이동하세요');
+    setStatus('Glasses controls are not allowed. Tap a company on the phone instead');
   }
   const loadDue = () => {
     const oldest = Math.min(...state.symbols.map((symbol) => state.quotes[symbol]?.at ?? 0));

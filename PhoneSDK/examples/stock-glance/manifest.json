@@ -10,22 +10,22 @@
     {
       "name": "storage",
       "required": true,
-      "reason": "관심종목과 Gemini 키 저장"
+      "reason": "Save your watchlist, language and Gemini key"
     },
     {
       "name": "network",
       "required": true,
-      "reason": "종가와 뉴스 조회, 회사 질문"
+      "reason": "Load closing prices and news, and answer your questions"
     },
     {
       "name": "display",
       "required": true,
-      "reason": "안경에 종가와 뉴스 표시"
+      "reason": "Show prices and news on the glasses"
     },
     {
       "name": "device.events",
       "required": false,
-      "reason": "고개와 버튼으로 종목 이동",
+      "reason": "Control the app with the button and head turns",
       "scope": {
         "types": [
           "button",
@@ -37,7 +37,7 @@
     {
       "name": "audio.capture",
       "required": false,
-      "reason": "안경 마이크로 주가 질문"
+      "reason": "Hear a company question through the glasses"
     }
   ],
   "deviceRequirements": {
