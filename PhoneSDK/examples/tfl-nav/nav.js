@@ -18,6 +18,7 @@ const MAX_ACCURACY = 65;
 const LOOKAHEAD = 3;
 const GET_OFF_METERS = 500;
 const OFF_ROUTE_METERS = 50;
+const ELSEWHERE_METERS = 1000;
 const STALE_MS = 90000;
 
 export const clock = (localIso) => String(localIso ?? '').slice(11, 16);
@@ -128,6 +129,8 @@ export function track(progress, cards, fix, path) {
   const here = { lat: fix.latitude, lon: fix.longitude };
   const route = card.kind === 'walk' ? path?.map((point) => project(point)) : null;
   const me = route && nearest(route, project([here.lat, here.lon]));
+  // Planning from home, or an old position after a tunnel: not on this walk yet, so not off route.
+  if (me?.off > ELSEWHERE_METERS && !progress.offRoute) return { ...progress, gap: undefined };
   const onRoute = Boolean(me) && me.off < OFF_ROUTE_METERS + fix.accuracy;
   const ahead = (target) => nearest(route, project([target.lat, target.lon])).at - me.at;
   const gapTo = (target) => (onRoute ? Math.max(0, ahead(target)) : distance(here, target));

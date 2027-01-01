@@ -31,8 +31,11 @@ From `PhoneSDK`:
 ```sh
 node --test tools/test/tfl-nav.test.mjs
 node tools/run-browser-studio.mjs --plugin examples/tfl-nav
-node tools/build-mmpkg.mjs examples/tfl-nav dist/tfl-nav-0.4.2.mmpkg
+node tools/build-mmpkg.mjs examples/tfl-nav dist/tfl-nav-0.4.3.mmpkg
 ```
+
+`node tools/tfl-nav-demo/build.mjs` builds the same app as one web page for phones without glasses,
+`dist/tfl-nav-demo/index.html`. Serve it over HTTPS: browsers give no location to other pages.
 
 The simulators report a fixed position in Shanghai, so type a London starting point there.
 

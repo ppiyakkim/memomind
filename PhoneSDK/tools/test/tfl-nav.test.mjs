@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { lz4CompressBlock } from '../../examples/tfl-nav/hud.js';
+import { buildDemo } from '../tfl-nav-demo/build.mjs';
 import { holdBefore, nearest, parseRoads, project, roadsNear, routeAhead, slice, smooth } from '../../examples/tfl-nav/map.js';
 import {
   buildCards, describe, diagramRows, distance, inLondon, parseChoices, parseRoutes, pathText, pickArrivals, placeFromCommand,
@@ -288,4 +291,24 @@ test('map tiles load at most 4 at a time, and all of them arrive', async (t) => 
   assert.ok(tiles > 4);
   assert.equal(loaded, tiles);
   assert.equal(most, 4);
+});
+
+test('far from the walk is not "off route", but walking away from it is', () => {
+  const path = [[51.5, -0.12], [51.51, -0.12]];
+  const turns = [{ kind: 'walk', turn: 'ARRIVE', leg: 0, meters: 1100, lat: 51.51, lon: -0.12 }];
+  const seoul = track({ index: 0 }, turns, fix(37.56, 126.97), path);
+  assert.deepEqual([seoul.index, seoul.offRoute, seoul.gap], [0, undefined, undefined]);
+  const lost = track({ index: 0 }, turns, fix(51.505, -0.13), path);
+  assert.equal(lost.offRoute, true);
+  assert.equal(track(lost, turns, fix(51.505, -0.15), path).offRoute, true);
+});
+
+test('the web demo is one valid script that its own security policy allows', async () => {
+  const html = await buildDemo();
+  const script = /<script type="module">([\s\S]*)<\/script>/.exec(html)[1];
+  assert.ok(html.includes(createHash('sha256').update(script).digest('base64')));
+  assert.doesNotMatch(script, /^(import|export) /m);
+  // Modules share one scope in the demo, so a name used twice is a syntax error here.
+  const checked = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: script, encoding: 'utf8' });
+  assert.equal(checked.status, 0, checked.stderr);
 });

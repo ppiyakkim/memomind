@@ -1,0 +1,1692 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-W7SyTxcazjmtCmxJBj0k6MMUWla6+OiBTZTmcLQxvAM='; style-src 'sha256-c/kOXeCUdPvLlXy1wglUhL5SG2NFaubQrln2iNCiOuQ='; connect-src https://api.tfl.gov.uk https://tiles.openfreemap.org; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>London Nav demo</title>
+  <meta name="description" content="London directions as smart glasses would show them. Phone demo, no glasses needed.">
+  <style>:root {
+  color-scheme: light dark;
+  --bg: #fff; --ink: #10182e; --soft: #55607a; --rule: #d5dae5; --field: #f2f4f9;
+  --action: #0b3bb3; --on-action: #fff; --warn: #9a3b00; --warn-bg: #fff1e6;
+  font: 16px/1.45 system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c111d; --ink: #eef1f8; --soft: #a3aec6; --rule: #2b3448; --field: #182033;
+    --action: #8fb0ff; --on-action: #0c111d; --warn: #ffb583; --warn-bg: #33200f;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); }
+main {
+  max-width: 34rem; margin: 0 auto;
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+}
+h1 { font-size: 1.75rem; line-height: 1.2; margin: 8px 0 16px; }
+h2 { font-size: 1.0625rem; margin: 24px 0 8px; }
+p { margin: 0; }
+#status:empty, #device:empty { display: none; }
+#status { padding: 10px 12px; border-radius: 8px; background: var(--field); }
+#status.error { background: var(--warn-bg); color: var(--warn); }
+
+form { display: grid; gap: 6px; }
+label { font-weight: 600; margin-top: 6px; }
+input, button { font: inherit; color: inherit; min-height: 48px; border-radius: 8px; }
+input { width: 100%; padding: 0 12px; border: 1px solid var(--soft); background: var(--field); }
+input::placeholder { color: var(--soft); opacity: 1; }
+button { border: 1px solid var(--soft); background: transparent; padding: 0 16px; font-weight: 600; cursor: pointer; }
+button.primary { background: var(--action); border-color: var(--action); color: var(--on-action); }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid var(--action); outline-offset: 2px; }
+form .primary { margin-top: 12px; }
+
+.list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+.list button {
+  display: block; width: 100%; padding: 12px 4px; text-align: left; font-weight: 400;
+  border: 0; border-bottom: 1px solid var(--rule); border-radius: 0;
+}
+.list strong, .list span { display: block; overflow-wrap: anywhere; }
+.list .soft, .soft { color: var(--soft); font-size: .9375rem; }
+.route-top { display: flex !important; justify-content: space-between; align-items: baseline; font-variant-numeric: tabular-nums; }
+.route-top strong { font-size: 1.25rem; }
+.legs { display: flex !important; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.leg { padding: 2px 8px; border-radius: 4px; font-size: .875rem; font-weight: 600; background: var(--field); }
+.leg.ride { background: var(--ink); color: var(--bg); }
+
+#hud { display: block; width: 100%; height: auto; padding: 8px 10px; border-radius: 12px; background: #000; }
+.credit { margin-top: 4px; text-align: right; color: var(--soft); font-size: .8125rem; }
+.credit a, footer a { color: inherit; }
+#device { margin-top: 8px; color: var(--soft); font-size: .9375rem; }
+.controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+#alerts details { padding: 10px 12px; margin-bottom: 8px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); }
+#alerts summary { font-weight: 600; cursor: pointer; }
+#steps { list-style: none; margin: 8px 0 0; padding: 0; }
+#steps button {
+  width: 100%; text-align: left; font-weight: 400; padding: 10px 12px; border: 0; border-radius: 0;
+  border-left: 6px solid var(--rule);
+}
+#steps .ride { border-left-color: var(--ink); }
+#steps .done { color: var(--soft); }
+#steps [aria-current] { background: var(--field); font-weight: 700; }
+footer { margin-top: 32px; color: var(--soft); font-size: .8125rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#sample { width: 100%; margin: 10px 0 0; }
+h1 + .soft { margin-bottom: 14px; }
+</style>
+  <script type="module">// Stands in for the MemoMind App when examples/tfl-nav runs as an ordinary web page.
+// Same calls as the Web SDK, served by the browser. There are no glasses, so drawing stays on the page.
+const PREFIX = 'london-nav.';
+const CODES = { 1: 'SYSTEM_PERMISSION_DENIED', 2: 'POSITION_UNAVAILABLE', 3: 'TIMEOUT' };
+
+function createGMPlugin() {
+  const geo = navigator.geolocation;
+  const options = ({ timeoutMs }) => ({ enableHighAccuracy: true, timeout: timeoutMs });
+  const toFix = ({ coords, timestamp }) => ({
+    latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy, timestamp,
+  });
+  const toError = ({ code, message }) => Object.assign(new Error(message), { code: CODES[code] });
+  const done = async () => ({});
+  let onPosition = () => {};
+  let onError = () => {};
+  return {
+    ready: done,
+    close() {},
+    runtime: {
+      getCapabilities: async () => ({
+        methods: ['storage.get', 'storage.set', ...(geo ? ['location.getCurrentPosition', 'location.watchPosition'] : [])],
+      }),
+    },
+    location: {
+      getCurrentPosition: (params) => new Promise((resolve, reject) => {
+        geo.getCurrentPosition((position) => resolve(toFix(position)), (error) => reject(toError(error)), options(params));
+      }),
+      async watchPosition(params) {
+        const id = geo.watchPosition((position) => onPosition(toFix(position)), (error) => {
+          // A browser watch survives a timeout or a lost signal by itself; only a refusal is final.
+          if (error.code === error.PERMISSION_DENIED) onError({ error: toError(error) });
+        }, options(params));
+        return { watchId: String(id) };
+      },
+      clearWatch: async (id) => geo.clearWatch(Number(id)),
+      onPosition(listener) { onPosition = listener; },
+      onError(listener) { onError = listener; },
+    },
+    // localStorage throws when the browser blocks site data; the page treats a rejection as "not saved".
+    storage: {
+      get: async (key) => ({ value: JSON.parse(localStorage.getItem(PREFIX + key)) }),
+      set: async (key, value) => localStorage.setItem(PREFIX + key, JSON.stringify(value)),
+      remove: async (key) => localStorage.removeItem(PREFIX + key),
+    },
+    device: { onButton() {}, onConnection() {} },
+    display: { createPage: done, updateImageLz4: done, updateImage: done, closePage: done },
+  };
+}
+
+document.getElementById('sample').addEventListener('click', () => {
+  for (const [id, value] of [['from', 'SE1 7PB'], ['to', 'EC3N 4AB']]) {
+    const input = document.getElementById(id);
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  }
+  document.getElementById('search').requestSubmit();
+});
+// Leaving the page stops the journey; coming back with the Back button must start the page afresh.
+window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload(); });
+
+// Chase view for the glasses: the next stretch of route in perspective. Side streets come from OpenFreeMap vector tiles; only the
+// `transportation` layer is decoded. Points are Web Mercator, scaled so the world is 1 x 1.
+
+const ZOOM = 14; // the deepest level OpenFreeMap serves
+const TILES = 2 ** ZOOM;
+const WORLD_METRES = 40075016.7;
+const AHEAD_METRES = 40;
+const MAX_CACHED = 16;
+const TILE_TIMEOUT_MS = 15000; // a request that hangs in a tunnel must not block the next try
+const STREETS = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor']);
+// Camera, in metres on foot. mapView() multiplies these by `zoom` for buses. Tune on real glasses.
+const CAMERA_HEIGHT = 45;
+const CAMERA_BACK = 45;
+const HORIZON = -90; // pixels from the panel top; further up looks down more steeply
+const VIEW_METRES = 92;
+const AFTER_TURN = 16;
+const HOLD_METRES = 8;
+const ROUTE_WIDTH = 7;
+const STREET_WIDTH = 3;
+const STREET_REACH = 26; // how much of each side street to show, measured from the route
+
+const project = ([lat, lon]) => [
+  (lon + 180) / 360,
+  (1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2,
+];
+
+/** Visit every field of a protobuf message. Length-delimited values arrive as byte views. */
+function fields(bytes, visit) {
+  let at = 0;
+  const varint = () => {
+    let value = 0;
+    let scale = 1;
+    let byte;
+    do { byte = bytes[at]; at += 1; value += (byte & 127) * scale; scale *= 128; } while (byte > 127);
+    return value;
+  };
+  while (at < bytes.length) {
+    const key = varint();
+    const type = key & 7;
+    if (type === 0) visit(key >>> 3, varint());
+    else if (type === 2) { const size = varint(); visit(key >>> 3, bytes.subarray(at, at + size)); at += size; }
+    else at += type === 1 ? 8 : 4;
+  }
+}
+
+function packed(bytes) {
+  const values = [];
+  let value = 0;
+  let shift = 0;
+  for (const byte of bytes) {
+    value |= (byte & 127) << shift;
+    if (byte > 127) shift += 7; else { values.push(value >>> 0); value = 0; shift = 0; }
+  }
+  return values;
+}
+
+/** Mapbox Vector Tile -> one point list per street. Footpaths and alleys would only add clutter. */
+function parseRoads(bytes, tileX, tileY) {
+  const text = new TextDecoder();
+  const roads = [];
+  fields(bytes, (layerField, layer) => {
+    if (layerField !== 3) return;
+    let name = '';
+    let extent = 4096;
+    const keys = [];
+    const values = [];
+    const features = [];
+    fields(layer, (field, value) => {
+      if (field === 1) name = text.decode(value);
+      else if (field === 2) features.push(value);
+      else if (field === 3) keys.push(text.decode(value));
+      else if (field === 4) fields(value, (type, item) => { values.push(type === 1 ? text.decode(item) : item); });
+      else if (field === 5) extent = value;
+    });
+    if (name !== 'transportation') return;
+    const classKey = keys.indexOf('class');
+    for (const feature of features) {
+      let tags = [];
+      let commands = [];
+      let kind = 0;
+      fields(feature, (field, value) => {
+        if (field === 2) tags = packed(value);
+        else if (field === 3) kind = value;
+        else if (field === 4) commands = packed(value);
+      });
+      let road = '';
+      for (let i = 0; i < tags.length; i += 2) if (tags[i] === classKey) road = values[tags[i + 1]];
+      if (kind !== 2 || !STREETS.has(road)) continue;
+      let x = 0;
+      let y = 0;
+      let points = [];
+      for (let i = 0; i < commands.length;) {
+        const move = (commands[i] & 7) === 1;
+        const count = commands[i] >>> 3;
+        i += 1;
+        for (let n = 0; n < count; n += 1, i += 2) {
+          x += (commands[i] >>> 1) ^ -(commands[i] & 1);
+          y += (commands[i + 1] >>> 1) ^ -(commands[i + 1] & 1);
+          if (move) { points = []; roads.push(points); }
+          points.push([(tileX + x / extent) / TILES, (tileY + y / extent) / TILES]);
+        }
+      }
+    }
+  });
+  return roads;
+}
+
+/** Closest point of a projected path: metres away from it (`off`) and metres along it (`at`). */
+function nearest(path, here) {
+  const metres = WORLD_METRES / Math.cosh(Math.PI * (1 - 2 * here[1]));
+  let best = { off: Infinity, at: 0, index: 0, point: path[0] };
+  let walked = 0;
+  for (let i = 0; i + 1 < path.length; i += 1) {
+    const [ax, ay] = path[i];
+    const dx = path[i + 1][0] - ax;
+    const dy = path[i + 1][1] - ay;
+    const length = Math.hypot(dx, dy) * metres;
+    const t = Math.max(0, Math.min(1, ((here[0] - ax) * dx + (here[1] - ay) * dy) / (dx * dx + dy * dy || 1)));
+    const point = [ax + dx * t, ay + dy * t];
+    const off = Math.hypot(point[0] - here[0], point[1] - here[1]) * metres;
+    if (off < best.off) best = { off, at: walked + length * t, index: i, point };
+    walked += length;
+  }
+  return { ...best, metres };
+}
+
+/** Where we are on the path, and the direction (unit vector) the route leaves that point. */
+function routeAhead(path, here, lookahead = AHEAD_METRES) {
+  const best = nearest(path, here);
+  let left = lookahead / best.metres;
+  let [x, y] = best.point;
+  for (let i = best.index + 1; i < path.length && left > 0; i += 1) {
+    const step = Math.hypot(path[i][0] - x, path[i][1] - y);
+    const share = step > left ? left / step : 1;
+    x += (path[i][0] - x) * share;
+    y += (path[i][1] - y) * share;
+    left -= step;
+  }
+  const size = Math.hypot(x - best.point[0], y - best.point[1]);
+  return { ...best, up: size ? [(x - best.point[0]) / size, (y - best.point[1]) / size] : [0, -1] };
+}
+
+const cache = new Map();
+let template = null;
+
+async function loadTile(x, y) {
+  template ??= fetch('https://tiles.openfreemap.org/planet', { signal: AbortSignal.timeout(TILE_TIMEOUT_MS) }).then(async (response) => {
+    if (!response.ok) throw new Error(`Map HTTP ${response.status}`);
+    return (await response.json()).tiles[0];
+  });
+  const url = (await template).replace('{z}', ZOOM).replace('{x}', x).replace('{y}', y);
+  if (!url.startsWith('https://tiles.openfreemap.org/')) throw new Error('Unexpected map host');
+  const response = await fetch(url, { signal: AbortSignal.timeout(TILE_TIMEOUT_MS) });
+  if (!response.ok) throw new Error(`Map HTTP ${response.status}`);
+  return parseRoads(new Uint8Array(await response.arrayBuffer()), x, y);
+}
+
+// OpenFreeMap allows apps to save an area ahead of time with at most 4 parallel requests.
+const MAX_PARALLEL = 4;
+const waiting = [];
+let running = 0;
+
+async function inTurn(task) {
+  if (running < MAX_PARALLEL) running += 1; else await new Promise((resolve) => { waiting.push(resolve); });
+  try { return await task(); } finally {
+    const next = waiting.shift();
+    if (next) next(); else running -= 1;
+  }
+}
+
+/** Streets already loaded around a point. Missing tiles load in the background, then call `done`. */
+function roadsNear([x, y], radiusMetres, done) {
+  const reach = (radiusMetres / (WORLD_METRES / Math.cosh(Math.PI * (1 - 2 * y)))) * TILES;
+  const found = [];
+  for (let tx = Math.floor(x * TILES - reach); tx <= x * TILES + reach; tx += 1) {
+    for (let ty = Math.floor(y * TILES - reach); ty <= y * TILES + reach; ty += 1) {
+      const key = `${tx}/${ty}`;
+      const entry = cache.get(key);
+      if (entry?.roads) found.push(entry.roads);
+      if (entry && (entry.roads || entry.loading || Date.now() < entry.retryAt)) continue;
+      if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value);
+      const slot = { loading: true };
+      cache.set(key, slot);
+      inTurn(() => loadTile(tx, ty)).then((roads) => { slot.roads = roads; done(); }, (error) => {
+        // The route line is still drawn without streets, so this is not worth interrupting a walk.
+        template = null;
+        slot.retryAt = Date.now() + 30000;
+        console.warn('Map tile unavailable', error.message);
+      }).finally(() => { slot.loading = false; });
+    }
+  }
+  return found.flat();
+}
+
+/** The part of a [right, forward] polyline between two distances along it. */
+function slice(points, from, to) {
+  const out = [];
+  let walked = 0;
+  for (let i = 0; i + 1 < points.length; i += 1) {
+    const [ax, ay] = points[i];
+    const [bx, by] = points[i + 1];
+    const length = Math.hypot(bx - ax, by - ay);
+    const start = Math.max(0, from - walked);
+    const end = Math.min(length, to - walked);
+    if (length > 0 && end > start) {
+      const at = (d) => [ax + ((bx - ax) * d) / length, ay + ((by - ay) * d) / length];
+      if (!out.length) out.push(at(start));
+      out.push(at(end));
+    }
+    walked += length;
+  }
+  return out;
+}
+
+/** Drop the small kinks of a traced path so that only real bends are drawn. */
+function smooth(points, tolerance) {
+  if (points.length < 3) return points;
+  const ends = [points[0], points.at(-1)];
+  let worst = { off: 0, index: 0 };
+  points.forEach((point, index) => {
+    const { off } = routeGap(ends, point);
+    if (off > worst.off) worst = { off, index };
+  });
+  if (worst.off <= tolerance) return ends;
+  return [...smooth(points.slice(0, worst.index + 1), tolerance).slice(0, -1), ...smooth(points.slice(worst.index), tolerance)];
+}
+
+/** Distance from a ground point to the route, and the direction of the nearest stretch. */
+function routeGap(route, [x, y]) {
+  let best = { off: Infinity, dx: 0, dy: 0 };
+  for (let i = 0; i + 1 < route.length; i += 1) {
+    const [ax, ay] = route[i];
+    const dx = route[i + 1][0] - ax;
+    const dy = route[i + 1][1] - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    const off = Math.hypot(ax + dx * t - x, ay + dy * t - y);
+    if (off < best.off) best = { off, dx, dy };
+  }
+  return best;
+}
+
+/** Stop short of the turn until its step is done, so the arrow still shows which way to go. */
+function holdBefore(path, here, target, hold) {
+  const goal = nearest(path, target);
+  if (goal.at - nearest(path, here).at >= hold) return here;
+  return slice(path, 0, (goal.at - hold) / goal.metres).at(-1) ?? path[0];
+}
+
+/** box: panel on the canvas. map: { here, target, path, roads, zoom, live }. */
+function drawMap(ctx, box, { here, target, path, roads, zoom, live }) {
+  const place = holdBefore(path, here, target, HOLD_METRES * zoom);
+  const turnAt = nearest(path, target).at - nearest(path, place).at;
+  // Face along the street we are on, so that a corner ahead still looks like a corner.
+  const { metres, up, index, point, at } = routeAhead(path, place, Math.max(8, Math.min(40, turnAt)) * zoom);
+  const ground = ([x, y]) => {
+    const dx = (x - point[0]) * metres;
+    const dy = (y - point[1]) * metres;
+    return [dy * up[0] - dx * up[1], dx * up[0] + dy * up[1]];
+  };
+  const back = CAMERA_BACK * zoom;
+  const near = -back * 0.75;
+  const horizon = box.y + HORIZON;
+  const lens = ((box.height - 44 - HORIZON) * CAMERA_BACK) / CAMERA_HEIGHT;
+  const screen = ([right, forward]) => {
+    const depth = lens / (forward + back);
+    return [box.x + box.width / 2 + right * depth, horizon + CAMERA_HEIGHT * zoom * depth];
+  };
+  const shape = (corners) => {
+    corners.forEach((corner, i) => { ctx[i ? 'lineTo' : 'moveTo'](...screen(corner)); });
+    ctx.closePath();
+  };
+  // A strip lying on the ground: widths are metres, so it narrows with distance.
+  const strip = (points, width, colour) => {
+    ctx.fillStyle = colour;
+    points.forEach(([bx, by], i) => {
+      if (by > near) {
+        ctx.beginPath();
+        shape(Array.from({ length: 12 }, (_, n) => [
+          bx + (Math.cos((n * Math.PI) / 6) * width) / 2, Math.max(near, by + (Math.sin((n * Math.PI) / 6) * width) / 2),
+        ]));
+        ctx.fill();
+      }
+      if (!i) return;
+      let [a, b] = [points[i - 1], [bx, by]];
+      if (a[1] < near && b[1] < near) return;
+      const cut = (p, q) => (p[1] >= near ? p : [p[0] + ((q[0] - p[0]) * (near - p[1])) / (q[1] - p[1]), near]);
+      [a, b] = [cut(a, b), cut(b, a)];
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (!length) return;
+      const nx = ((b[1] - a[1]) / length) * (width / 2);
+      const ny = (-(b[0] - a[0]) / length) * (width / 2);
+      ctx.beginPath();
+      shape([[a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny], [a[0] - nx, a[1] - ny]]
+        .map(([x, y]) => [x, Math.max(near, y)]));
+      ctx.fill();
+    });
+  };
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(box.x, box.y, box.width, box.height);
+  ctx.clip();
+
+  let ahead = smooth([point, ...path.slice(index + 1)].map(ground), 4 * zoom);
+  // Paths inside stations double back. Stop where the route passes behind us, or it fills the view.
+  const behind = ahead.findIndex(([, y]) => y < -2 * zoom);
+  if (behind > 0) ahead = ahead.slice(0, Math.max(2, behind));
+  const turnSoon = turnAt < VIEW_METRES * zoom;
+  const route = slice(ahead, 0, turnSoon ? Math.max(turnAt, 0) + AFTER_TURN * zoom : VIEW_METRES * zoom);
+  const context = [...slice(path.map(ground), at - 20 * zoom, at), ...route];
+
+  // Side streets are stubs that help count corners; anything further from the route is left out.
+  const span = (VIEW_METRES + 2 * AFTER_TURN) * zoom;
+  for (const road of roads) {
+    const points = road.map(ground);
+    if (!points.some(([x, y]) => Math.abs(x) < 2 * span && Math.abs(y) < 2 * span)) continue;
+    const total = points.reduce((sum, p, i) => (i ? sum + Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) : 0), 0);
+    const step = 6 * zoom;
+    let run = [];
+    const flush = () => {
+      // A lone piece reads as a speck, not a street.
+      if (run.length > 1) for (const piece of run) strip(piece, STREET_WIDTH * zoom, '#666');
+      run = [];
+    };
+    for (let from = 0; from < total; from += step) {
+      const piece = slice(points, from, from + step);
+      if (!piece.length) continue;
+      const { off, dx, dy } = routeGap(context, piece[0]);
+      if (off > STREET_REACH * zoom) { flush(); continue; }
+      // The street we are walking along is mapped beside the route; drawing both looks like a fork.
+      const [px, py] = [piece.at(-1)[0] - piece[0][0], piece.at(-1)[1] - piece[0][1]];
+      const parallel = Math.abs(dx * px + dy * py) > 0.8 * Math.hypot(dx, dy) * Math.hypot(px, py);
+      if (!parallel || off > 18 * zoom) run.push(piece); else flush();
+    }
+    flush();
+  }
+
+  if (route.length > 1) {
+    const width = ROUTE_WIDTH * zoom;
+    const [tip, before] = [route.at(-1), slice([...route].reverse(), 0, 6 * zoom).at(-1)];
+    const length = Math.hypot(tip[0] - before[0], tip[1] - before[1]) || 1;
+    const [dx, dy] = [(tip[0] - before[0]) / length, (tip[1] - before[1]) / length];
+    const arrow = (grow) => {
+      const [long, wide] = [width * 1.3 + grow, width * 1.2 + grow];
+      ctx.beginPath();
+      shape([[tip[0] + dx * long, tip[1] + dy * long], [tip[0] - dy * wide, tip[1] + dx * wide], [tip[0] + dy * wide, tip[1] - dx * wide]]);
+      ctx.fill();
+    };
+    // The dark edge separates the route from the streets it crosses.
+    strip(route, width + 3 * zoom, '#000');
+    arrow(3 * zoom);
+    strip(route, width, '#fff');
+    arrow(0);
+  }
+
+  // You: an arrowhead on the ground, hollow when this is a preview rather than a GPS position.
+  const you = [[0, 5], [3.6, -4], [0, -1.8], [-3.6, -4]].map(([x, y]) => [x * zoom, y * zoom]);
+  ctx.beginPath();
+  shape(you);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 12;
+  ctx.stroke();
+  ctx.fillStyle = live ? '#fff' : '#000';
+  ctx.fill();
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Journey logic only: no DOM, no Bridge, no network. Tested by tools/test/tfl-nav.test.mjs.
+
+
+const LIVE_MODES = new Set(['tube', 'dlr', 'overground', 'elizabeth-line', 'tram', 'bus']);
+const TURNS = {
+  LEFT: 'Turn left', RIGHT: 'Turn right', SLIGHT_LEFT: 'Bear left', SLIGHT_RIGHT: 'Bear right',
+  SHARP_LEFT: 'Sharp left', SHARP_RIGHT: 'Sharp right',
+};
+// Metres: `near` marks a target as reached, `leave` is how far past it you must move to go on.
+// Tune these on real streets; tall buildings make phone GPS wander.
+const RULES = {
+  walk: { near: 25, leave: 12 },
+  board: { near: 150, leave: 120 },
+  ride: { near: 150, leave: 40 },
+};
+const ARRIVE_RADIUS = 40;
+const MAX_ACCURACY = 65;
+const LOOKAHEAD = 3;
+const GET_OFF_METERS = 500;
+const OFF_ROUTE_METERS = 50;
+const ELSEWHERE_METERS = 1000;
+const STALE_MS = 90000;
+
+const clock = (localIso) => String(localIso ?? '').slice(11, 16);
+
+const shortName = (name) => String(name ?? '')
+  .replace(/\s+(Underground|Rail|DLR|Tram)\s+(Station|Stop)(?=$| via )|-Underground$/i, '').trim();
+
+function distance(a, b) {
+  const rad = Math.PI / 180;
+  const x = (b.lon - a.lon) * rad * Math.cos(((a.lat + b.lat) / 2) * rad);
+  const y = (b.lat - a.lat) * rad;
+  return Math.hypot(x, y) * 6371000;
+}
+
+const metres = (value) => (value >= 1000
+  ? `${(value / 1000).toFixed(1)} km`
+  : `${Math.max(0, Math.round(value / 10) * 10)} m`);
+
+const street = (step) => step.streetName?.trim() || '';
+
+function walkCards(leg) {
+  const end = leg.arrivalPoint;
+  const last = {
+    kind: 'walk', turn: 'ARRIVE', head: 'Walk to', detail: shortName(end.commonName),
+    lat: end.lat, lon: end.lon,
+  };
+  const steps = leg.instruction?.steps ?? [];
+  const cards = [];
+  let along = '';
+  let length = 0;
+  steps.forEach((step, index) => {
+    // TfL splits one street into many "continue" steps; only real turns get a card.
+    if (index > 0 && TURNS[step.turnDirection]) {
+      cards.push({
+        kind: 'walk', turn: step.turnDirection, head: TURNS[step.turnDirection], detail: street(step),
+        along, meters: length, lat: step.latitude, lon: step.longitude,
+      });
+      length = 0;
+      along = '';
+    }
+    if (index === 0 && step.skyDirectionDescription) {
+      along = `Head ${step.skyDirectionDescription.replace(/(?!^)([EW])/, '-$1').toLowerCase()}`
+        + (street(step) ? ` on ${street(step)}` : '');
+    }
+    along ||= street(step);
+    length += step.distance ?? 0;
+  });
+  cards.push({ ...last, along, meters: length || leg.distance || 0 });
+  return cards;
+}
+
+/** TfL omits the station ID at some hubs (Liverpool Street) but names a platform: 9100LIVSTLL0 -> 910GLIVSTLL. */
+const stationId = (point) => point.naptanId
+  ?? /^9[14]00\w+\d$/.exec(point.individualStopId ?? '')?.[0].replace(/^(9[14]0)0(\w+)\d$/, '$1G$2');
+
+/** "Northern", "Bus 27", or "Bus 27 / 29" when either will do. */
+const lineName = (leg) => {
+  const names = [...new Set((leg.routeOptions ?? []).map((route) => route.name).filter(Boolean))].join(' / ');
+  return names ? `${leg.mode.id === 'bus' ? 'Bus ' : ''}${names}` : leg.mode.name;
+};
+
+function rideCards(leg) {
+  const from = leg.departurePoint;
+  const to = leg.arrivalPoint;
+  const routes = (leg.routeOptions ?? []).filter((route) => route.name);
+  const shared = {
+    mode: leg.mode.id, line: lineName(leg), lineIds: [...new Set(routes.map((route) => route.lineIdentifier?.id).filter(Boolean))],
+  };
+  return [{
+    ...shared, kind: 'board', stop: shortName(from.commonName), letter: from.stopLetter || '',
+    // Buses arrive at one pole (individualStopId); trains are predicted per station.
+    stopId: shared.mode === 'bus' ? from.individualStopId : stationId(from),
+    alightId: stationId(to), towards: shortName(routes[0]?.directions?.[0]), departs: clock(leg.departureTime),
+    alerts: [...new Set((leg.disruptions ?? []).map((item) => item.description).filter(Boolean))],
+    lat: from.lat, lon: from.lon,
+  }, {
+    ...shared, kind: 'ride', stop: shortName(to.commonName),
+    names: [from.commonName, ...(leg.path?.stopPoints ?? []).map((stop) => stop.name)]
+      .map((name) => shortName(name).replace(/\s*\(.*\)$/, '')),
+    minutes: leg.duration, lat: to.lat, lon: to.lon,
+  }];
+}
+
+function buildCards(journey) {
+  const cards = journey.legs.flatMap((leg, index) => (
+    leg.mode.id === 'walking' || leg.mode.id.startsWith('interchange') ? walkCards(leg) : rideCards(leg)
+  ).map((card) => ({ ...card, leg: index })));
+  const end = journey.legs.at(-1).arrivalPoint;
+  cards.push({ kind: 'arrive', stop: shortName(end.commonName), lat: end.lat, lon: end.lon, leg: journey.legs.length });
+  return cards;
+}
+
+/** Street-level geometry per leg: [lat, lon] pairs. Trains have none; a map is no help in a tunnel. */
+const buildPaths = (journey) => journey.legs.map((leg) => {
+  if (!['walking', 'bus', 'tram'].includes(leg.mode.id)) return null;
+  try {
+    const points = JSON.parse(leg.path.lineString).map(([lat, lon]) => [+lat.toFixed(5), +lon.toFixed(5)]);
+    return points.length > 1 ? points : null;
+  } catch { return null; }
+});
+
+/**
+ * Advance progress from one GPS fix. Returns a new progress object. Walking distances follow
+ * the street when the path is known; boarding and alighting use straight lines.
+ */
+function track(progress, cards, fix, path) {
+  const card = cards[progress.index];
+  const here = { lat: fix.latitude, lon: fix.longitude };
+  const route = card.kind === 'walk' ? path?.map((point) => project(point)) : null;
+  const me = route && nearest(route, project([here.lat, here.lon]));
+  // Planning from home, or an old position after a tunnel: not on this walk yet, so not off route.
+  if (me?.off > ELSEWHERE_METERS && !progress.offRoute) return { ...progress, gap: undefined };
+  const onRoute = Boolean(me) && me.off < OFF_ROUTE_METERS + fix.accuracy;
+  const ahead = (target) => nearest(route, project([target.lat, target.lon])).at - me.at;
+  const gapTo = (target) => (onRoute ? Math.max(0, ahead(target)) : distance(here, target));
+  const gap = gapTo(card);
+  const next = { ...progress, gap, offRoute: false };
+  // A vague fix (tunnel, cell tower) may move the distance but must never change the step.
+  if (card.kind === 'arrive' || fix.accuracy > MAX_ACCURACY) return next;
+  const go = (index, closest = Infinity) => ({
+    ...progress, index, closest, gap: cards[index].leg === card.leg ? gapTo(cards[index]) : distance(here, cards[index]), offRoute: false, enteredAt: fix.timestamp,
+  });
+
+  if (card.kind === 'walk') {
+    if (card.turn === 'ARRIVE' && gap < ARRIVE_RADIUS) return go(progress.index + 1);
+    // Phone slept through a turn, or turns are metres apart: take the nearest one reached.
+    let best = progress.index;
+    let bestGap = gap;
+    for (let index = progress.index + 1; index <= progress.index + LOOKAHEAD; index += 1) {
+      if (cards[index]?.kind !== 'walk' || cards[index].leg !== card.leg) break;
+      const candidate = distance(here, cards[index]);
+      if (candidate < RULES.walk.near && candidate < bestGap) { best = index; bestGap = candidate; }
+    }
+    if (best !== progress.index) return go(best, bestGap);
+    next.offRoute = me ? !onRoute : gap > card.meters + 120 + fix.accuracy;
+    // Already past the turn, even if no fix landed on the corner itself.
+    let index = progress.index;
+    while (onRoute && cards[index].turn !== 'ARRIVE' && ahead(cards[index]) < -Math.max(5, fix.accuracy / 2)) index += 1;
+    if (index !== progress.index) return go(index);
+    if (next.offRoute) return next;
+  }
+  const rule = RULES[card.kind];
+  next.closest = Math.min(progress.closest ?? Infinity, gap);
+  if (next.closest < rule.near && gap > next.closest + Math.max(rule.leave, fix.accuracy / 2)) {
+    return go(progress.index + 1);
+  }
+  return next;
+}
+
+const nextBoard = (cards, index) => cards.slice(index).find((card) => card.kind === 'board');
+
+const hasLiveTimes = (card) => Boolean(
+  card && LIVE_MODES.has(card.mode) && card.stopId && card.lineIds.length,
+);
+
+/** /Line/{id}/Route/Sequence/all -> ordered stop lists. */
+const parseRoutes = (line, sequence) => (sequence.orderedLineRoutes ?? [])
+  .map((route) => ({ line, name: route.name ?? '', ids: route.naptanIds ?? [] }));
+
+/**
+ * Does this train go from our platform to our stop? The API's own `direction` is not
+ * reliable (eastbound and westbound District trains are both reported "inbound"), so check
+ * that some route visits board, then alight, then the train's destination in that order.
+ */
+function serves(prediction, card, routes) {
+  const via = /via (Bank|CX|Charing)/i.exec(prediction.towards ?? '')?.[1]?.toLowerCase();
+  return routes.some(({ line, name, ids }) => {
+    if (line !== prediction.lineId) return false;
+    if (via === 'bank' && /via Charing/i.test(name)) return false;
+    if (via && via !== 'bank' && /via Bank/i.test(name)) return false;
+    // Loops (Circle) visit a stop twice, so try every boarding position.
+    return ids.some((id, board) => {
+      if (id !== card.stopId) return false;
+      const alight = ids.indexOf(card.alightId, board + 1);
+      return alight > 0 && ids.indexOf(prediction.destinationNaptanId, alight) >= 0;
+    });
+  });
+}
+
+function pickArrivals(predictions, card, routes) {
+  const seen = new Set();
+  return predictions
+    .filter((item) => card.lineIds.includes(item.lineId) && (card.mode === 'bus' || serves(item, card, routes)))
+    .map((item) => ({
+      at: Date.parse(item.expectedArrival),
+      line: item.lineName,
+      platform: (item.platformName ?? '').replace(' - ', ', ').replace(/^\w{1,2}$/, 'Platform $&'),
+      towards: shortName(item.destinationName || item.towards),
+      key: item.vehicleId || item.id,
+    }))
+    .filter((item) => Number.isFinite(item.at) && !seen.has(item.key) && seen.add(item.key))
+    .sort((a, b) => a.at - b.at);
+}
+
+const due = (at, now) => Math.floor((at - now) / 60000);
+const upcoming = (arrivals, now) => (arrivals ?? []).filter((item) => item.at > now - 15000);
+const waitText = (minutes) => (minutes < 1 ? 'Due' : `${minutes} min`);
+
+const londonMinutes = (now) => {
+  const [hours, minutes] = new Date(now).toLocaleTimeString('en-GB', { timeZone: 'Europe/London' }).split(':');
+  return hours * 60 + Number(minutes);
+};
+/** Has an "HH:MM" London time gone by? Works across midnight. */
+const passed = (time, now) => {
+  const [hours, minutes] = time.split(':').map(Number);
+  const late = (londonMinutes(now) - hours * 60 - minutes + 1440) % 1440;
+  return late > 0 && late < 720;
+};
+
+/** The platform, if every train seen for this stop used the same one. Still true without signal. */
+const knownPlatform = (arrivals) => {
+  const platforms = new Set((arrivals ?? []).map((item) => item.platform));
+  return platforms.size === 1 ? [...platforms][0] : '';
+};
+
+/**
+ * Index of the last stop passed. Needs neither signal nor GPS.
+ * ponytail: assumes evenly spaced stops and a train that runs to time; a held train shows too far along.
+ */
+function stopsPassed(card, progress, now) {
+  const last = card.names.length - 1;
+  if (progress.gap < GET_OFF_METERS) return last - 1;
+  const share = (now - (progress.enteredAt ?? now)) / (card.minutes * 60000 || 1);
+  return Math.max(0, Math.min(last - 1, Math.floor(share * last)));
+}
+
+/** Rows of the line diagram: what was passed, what is next, and always the last two stops. */
+function diagramRows(names, at) {
+  const rows = names.slice(at).map((name, index) => ({ name, passed: index === 0 }));
+  if (rows.length <= 6) return rows;
+  return [...rows.slice(0, 3), { more: rows.length - 5 }, ...rows.slice(-2)];
+}
+
+/** One description drives both the glasses HUD and the phone screen. `arrivalsAt`: when they were fetched. */
+function describe({ cards, progress, arrivals, arrivalsAt, arrive, now }) {
+  const card = cards[progress.index];
+  const board = nextBoard(cards, progress.index + (card.kind === 'board' ? 1 : 0));
+  const live = upcoming(arrivals, now);
+  const eta = arrive ? `Plan ${arrive}` : '';
+  let foot = '';
+  if (board) {
+    foot = `Then ${board.line}${board.letter ? `, stop ${board.letter}` : ''}`;
+    // Arrivals are only ever loaded for the nearest board card.
+    const platform = /Platform \S+/.exec(knownPlatform(arrivals))?.[0];
+    if (card.kind === 'ride') foot = platform ? `${board.line}, ${platform}` : foot;
+    else if (card.kind === 'walk' && live.length) foot += ` · ${waitText(due(live[0].at, now))}`;
+  }
+
+  if (card.kind === 'walk') {
+    const gap = progress.gap ?? card.meters;
+    return {
+      icon: card.turn, head: progress.offRoute ? 'Off route' : card.head, big: metres(gap),
+      sub: progress.offRoute ? 'Replan on your phone' : card.detail || card.along, foot, eta,
+      alert: Boolean(progress.offRoute),
+    };
+  }
+  if (card.kind === 'board') {
+    const head = `${card.line}${card.towards ? ` to ${card.towards}` : ''}`;
+    const alert = card.alerts.length > 0;
+    const place = card.letter ? `Stop ${card.letter}` : card.stop;
+    const platform = card.letter ? place : knownPlatform(arrivals) || place;
+    if (!live.length && passed(card.departs, now)) {
+      // No signal for a while: the planned train has gone, so do not show its time as if it were news.
+      return { icon: 'BOARD', head, big: card.mode === 'bus' ? 'Next bus' : 'Next train', sub: `${platform} · check signs`, foot, eta, alert };
+    }
+    if (!live.length) {
+      return { icon: 'BOARD', head, big: card.departs, sub: `Scheduled · ${platform}`, foot, eta, alert };
+    }
+    const age = now - (arrivalsAt ?? now);
+    if (age > STALE_MS) {
+      return {
+        icon: 'BOARD', head, big: `~${waitText(due(live[0].at, now))}`,
+        sub: `${card.letter ? place : live[0].platform || place} · ${Math.round(age / 60000)} min old`, foot, eta, alert,
+      };
+    }
+    const later = live.slice(1, 3).map((item) => Math.max(0, due(item.at, now)));
+    return {
+      icon: 'BOARD', head, big: waitText(due(live[0].at, now)),
+      sub: [card.letter ? place : live[0].platform || place, later.length ? `then ${later.join(', ')} min` : '']
+        .filter(Boolean).join(' · '),
+      foot, eta, alert,
+    };
+  }
+  if (card.kind === 'ride') {
+    const left = Math.ceil(card.minutes - (now - (progress.enteredAt ?? now)) / 60000);
+    const soon = left <= 2 || (progress.gap ?? Infinity) < GET_OFF_METERS;
+    const known = card.names?.length > 1;
+    const at = known ? stopsPassed(card, progress, now) : 0;
+    const stops = known ? card.names.length - 1 - at : 0;
+    return {
+      icon: 'ALIGHT', head: soon ? 'Get off soon' : 'Get off at', big: card.stop,
+      // Underground there is no GPS, so this is a timetable estimate and says so.
+      sub: [stops ? `${stops} stop${stops === 1 ? '' : 's'}` : '', left > 0 ? `about ${left} min left` : 'check station signs'].filter(Boolean).join(' · '),
+      foot, eta, alert: soon, diagram: known ? diagramRows(card.names, at) : null,
+    };
+  }
+  return { icon: 'ARRIVE', head: 'You have arrived', big: card.stop, sub: '', foot: '', eta: '', alert: false };
+}
+
+/** Line on the phone's step list. */
+function cardText(card) {
+  if (card.kind === 'walk') {
+    return card.turn === 'ARRIVE' ? `Walk to ${card.detail}` : [card.head, card.detail].filter(Boolean).join(', ');
+  }
+  if (card.kind === 'board') {
+    return `${card.line}${card.towards ? ` towards ${card.towards}` : ''} from ${card.stop}`
+      + (card.letter ? ` (stop ${card.letter})` : '');
+  }
+  return card.kind === 'ride' ? `Get off at ${card.stop}` : `Arrive at ${card.stop}`;
+}
+
+const RAIL = new Set(['tube', 'dlr', 'overground', 'elizabeth-line', 'national-rail', 'tram']);
+
+/** HTTP 300 body -> which field is ambiguous and readable choices, stations first. */
+function parseChoices(body) {
+  for (const field of ['from', 'to']) {
+    const block = body[`${field}LocationDisambiguation`];
+    if (!block || block.matchStatus === 'identified') continue;
+    const options = (block.disambiguationOptions ?? []).map(({ parameterValue, place }) => {
+      const [area, ...rest] = (place.commonName ?? parameterValue).split(', ');
+      const modes = place.modes ?? [];
+      const rail = modes.some((mode) => RAIL.has(mode));
+      return {
+        q: parameterValue, label: rest.join(', ') || area, rank: rail ? 0 : 1,
+        area: [rest.length ? area : '', rail ? 'station' : modes.includes('bus') ? 'bus stop' : ''].filter(Boolean).join(' · '),
+      };
+    });
+    return { field, options: options.sort((a, b) => a.rank - b.rank).slice(0, 12) };
+  }
+  return { field: 'to', options: [] };
+}
+
+/** Accept a dictated sentence: "Hey Memo, find me a route to the British Museum" -> "the British Museum". */
+const placeFromCommand = (text) => text.trim().replace(
+  /^(?:(?:hey|hi)\s+memo\b[\s,.!]*)?(?:(?:please|can you|could you)\s+)*(?:(?:find|show|get|give)(?:\s+me)?(?:\s+(?:a|the))?\s+(?:route|way|directions?)|navigate(?:\s+me)?|directions?|route|take me|how do i get|i want to go)\s+to\s+(.+?)[\s.?!]*$/i,
+  '$1',
+);
+
+/** TfL plans journeys inside this box only; a fix outside it can never work as a start. */
+const inLondon = ({ latitude, longitude }) => (
+  latitude > 51.2 && latitude < 51.75 && longitude > -0.65 && longitude < 0.4
+);
+
+/** ASP.NET rejects these characters in a URL path even when percent-encoded. */
+const pathText = (text) => encodeURIComponent(text.replace(/[<>*%&:\\?/#+]/g, ' ').replace(/\s+/g, ' ').trim());
+
+
+
+// Draws one 560x272 GRAY_4 card. The raw bitmap (76,160 bytes) fits a single Bridge
+// image payload, so every update is atomic without multi-tile frames.
+const WIDTH = 560;
+const HEIGHT = 272;
+const LEFT = 156;
+const ANGLES = {
+  LEFT: -90, RIGHT: 90, SLIGHT_LEFT: -45, SLIGHT_RIGHT: 45, SHARP_LEFT: -135, SHARP_RIGHT: 135,
+};
+
+function fitText(ctx, text, x, y, width, size, min, weight = 400) {
+  let current = size;
+  const font = () => { ctx.font = `${weight} ${current}px system-ui, sans-serif`; };
+  font();
+  while (current > min && ctx.measureText(text).width > width) { current -= 2; font(); }
+  let shown = text;
+  while (shown.length > 1 && ctx.measureText(shown).width > width) shown = `${shown.slice(0, -2).trimEnd()}…`;
+  ctx.fillText(shown, x, y);
+}
+
+function drawIcon(ctx, icon, x = 70, y = 104, scale = 1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.lineWidth = 13;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  if (icon in ANGLES) {
+    ctx.moveTo(0, 62);
+    ctx.lineTo(0, 0);
+    ctx.rotate((ANGLES[icon] * Math.PI) / 180);
+    ctx.lineTo(0, -56);
+    ctx.moveTo(-24, -32);
+    ctx.lineTo(0, -56);
+    ctx.lineTo(24, -32);
+    ctx.stroke();
+  } else if (icon === 'BOARD') {
+    ctx.lineWidth = 8;
+    ctx.strokeRect(-38, -54, 76, 96);
+    ctx.strokeRect(-22, -36, 44, 34);
+    ctx.moveTo(-26, 62); ctx.lineTo(-16, 46);
+    ctx.moveTo(26, 62); ctx.lineTo(16, 46);
+    ctx.stroke();
+    for (const x of [-18, 18]) { ctx.beginPath(); ctx.arc(x, 22, 6, 0, Math.PI * 2); ctx.fill(); }
+  } else if (icon === 'ALIGHT') {
+    ctx.moveTo(0, -56); ctx.lineTo(0, 30);
+    ctx.moveTo(-28, 4); ctx.lineTo(0, 32); ctx.lineTo(28, 4);
+    ctx.moveTo(-42, 58); ctx.lineTo(42, 58);
+    ctx.stroke();
+  } else {
+    ctx.arc(0, -16, 36, Math.PI * 0.85, Math.PI * 0.15);
+    ctx.lineTo(0, 56);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, -16, 9, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+const MAP = { x: 200, y: 0, width: WIDTH - 200, height: HEIGHT };
+
+/** Two lines at most; the second one shrinks or is cut if it still does not fit. */
+function wrapText(ctx, text, x, y, width, size, weight = 400) {
+  ctx.font = `${weight} ${size}px system-ui, sans-serif`;
+  const words = text.split(' ');
+  let first = words.shift();
+  while (words.length && ctx.measureText(`${first} ${words[0]}`).width <= width) first += ` ${words.shift()}`;
+  fitText(ctx, first, x, y, width, size, size * 0.7, weight);
+  if (words.length) fitText(ctx, words.join(' '), x, y + size * 1.2, width, size, size * 0.7, weight);
+}
+
+/** The rest of the ride as a line diagram, top to bottom like the strip above the train doors. */
+function drawDiagram(ctx, { x, height }, rows) {
+  const line = x + 30;
+  const top = 30;
+  const pitch = Math.min(76, (height - 2 * top) / (rows.length - 1));
+  const y = (index) => top + index * pitch;
+  rows.forEach((row, index) => {
+    if (!index) return;
+    ctx.fillStyle = '#fff';
+    if (!row.more && !rows[index - 1].more) { ctx.fillRect(line - 4, y(index - 1), 8, pitch); return; }
+    for (let dot = y(index - 1) + 6; dot < y(index) - 2; dot += 12) ctx.fillRect(line - 4, dot, 8, 6);
+  });
+  rows.forEach((row, index) => {
+    const last = index === rows.length - 1;
+    if (!row.more) {
+      ctx.beginPath();
+      ctx.arc(line, y(index), last ? 13 : 9, 0, Math.PI * 2);
+      ctx.fillStyle = row.passed ? '#777' : '#000';
+      ctx.fill();
+      ctx.lineWidth = last ? 6 : 4;
+      ctx.strokeStyle = row.passed ? '#777' : '#fff';
+      ctx.stroke();
+    }
+    ctx.fillStyle = row.passed || row.more ? '#aaa' : '#fff';
+    const text = row.more ? `${row.more} more stop${row.more === 1 ? '' : 's'}` : row.name;
+    fitText(ctx, text, line + 30, y(index) + 9, WIDTH - line - 34, row.more ? 21 : 27, 18, last ? 700 : 400);
+  });
+  // The train, between the stop it left and the next one.
+  const train = (y(0) + y(1)) / 2;
+  ctx.beginPath();
+  ctx.moveTo(line - 17, train - 10);
+  ctx.lineTo(line + 17, train - 10);
+  ctx.lineTo(line, train + 13);
+  ctx.closePath();
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+}
+
+function drawSplitCard(ctx, view, map) {
+  const width = MAP.x - 20;
+  if (view.icon === 'ALIGHT') {
+    if (view.alert) {
+      ctx.fillRect(0, 8, width + 6, 38);
+      ctx.fillStyle = '#000';
+    }
+    fitText(ctx, view.head, 6, 36, width - 6, 26, 18, 600);
+    ctx.fillStyle = '#fff';
+    wrapText(ctx, view.big, 4, 78, width, 34, 700);
+    ctx.fillStyle = '#ddd';
+    wrapText(ctx, view.sub, 4, 166, width, 21);
+  } else {
+    drawIcon(ctx, view.icon, 56, 54, 0.72);
+    if (view.alert) fitText(ctx, '!', 130, 66, 30, 44, 44, 800);
+    fitText(ctx, view.big, 4, 148, width, 54, 24, 700);
+    ctx.fillStyle = '#ddd';
+    wrapText(ctx, view.alert ? view.head : view.sub, 4, 176, width, 21);
+  }
+  ctx.fillStyle = '#ccc';
+  fitText(ctx, view.foot, 4, 236, width, 21, 15);
+  fitText(ctx, view.eta, 4, 262, width, 21, 15);
+  if (map) drawMap(ctx, MAP, map); else drawDiagram(ctx, MAP, view.diagram);
+}
+
+function drawHud(ctx, view, map) {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+  ctx.fillStyle = '#fff';
+  ctx.strokeStyle = '#fff';
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  if (map || view.diagram) { drawSplitCard(ctx, view, map); return; }
+  drawIcon(ctx, view.icon);
+  const width = WIDTH - LEFT - 8;
+  fitText(ctx, view.head, LEFT, 48, width - (view.alert ? 40 : 0), 30, 20, 600);
+  if (view.alert) {
+    ctx.textAlign = 'right';
+    fitText(ctx, '!', WIDTH - 10, 50, 30, 38, 38, 800);
+    ctx.textAlign = 'left';
+  }
+  fitText(ctx, view.big, LEFT, 128, width, 82, 34, 700);
+  ctx.fillStyle = '#ddd';
+  fitText(ctx, view.sub, LEFT, 176, width, 30, 20);
+  if (!view.foot && !view.eta) return;
+  ctx.fillStyle = '#777';
+  ctx.fillRect(8, 214, WIDTH - 16, 2);
+  ctx.fillStyle = '#ccc';
+  fitText(ctx, view.foot, 8, 252, 390, 26, 18);
+  ctx.textAlign = 'right';
+  fitText(ctx, view.eta, WIDTH - 8, 252, 140, 26, 18);
+}
+
+function toGray4(ctx) {
+  const rgba = ctx.getImageData(0, 0, WIDTH, HEIGHT).data;
+  const bytes = new Uint8Array((WIDTH * HEIGHT) / 2);
+  // The HUD is greyscale already, so one channel is the luminance.
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = (Math.round(rgba[i * 8] / 17) << 4) | Math.round(rgba[i * 8 + 4] / 17);
+  }
+  return bytes;
+}
+
+function toBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(binary);
+}
+
+// Raw LZ4 block encoder, copied from examples/life-desk.
+function lz4CompressBlock(input) {
+  const sourceLength = input.length;
+  const hashTable = new Int32Array(65536);
+  hashTable.fill(-1);
+  const output = new Uint8Array(sourceLength + Math.ceil(sourceLength / 255) + 32);
+  const matchFindLimit = sourceLength - 12;
+  const matchCopyLimit = sourceLength - 5;
+  let inputOffset = 0;
+  let anchor = 0;
+  let outputOffset = 0;
+
+  const read32 = (offset) => (
+    input[offset]
+    | (input[offset + 1] << 8)
+    | (input[offset + 2] << 16)
+    | (input[offset + 3] << 24)
+  ) >>> 0;
+  const hash = (value) => (Math.imul(value, 2654435761) >>> 16) & 0xffff;
+  const writeLength = (length) => {
+    let remaining = length;
+    while (remaining >= 255) { output[outputOffset] = 255; outputOffset += 1; remaining -= 255; }
+    output[outputOffset] = remaining;
+    outputOffset += 1;
+  };
+
+  while (inputOffset <= matchFindLimit) {
+    const sequence = read32(inputOffset);
+    const hashValue = hash(sequence);
+    const reference = hashTable[hashValue];
+    hashTable[hashValue] = inputOffset;
+    const canMatch = reference >= 0
+      && inputOffset - reference <= 65535
+      && read32(reference) === sequence;
+    if (!canMatch) { inputOffset += 1; continue; }
+
+    const tokenOffset = outputOffset;
+    outputOffset += 1;
+    const literalLength = inputOffset - anchor;
+    let token = Math.min(literalLength, 15) << 4;
+    if (literalLength >= 15) writeLength(literalLength - 15);
+    output.set(input.subarray(anchor, inputOffset), outputOffset);
+    outputOffset += literalLength;
+
+    const distance = inputOffset - reference;
+    output[outputOffset] = distance & 0xff;
+    output[outputOffset + 1] = distance >>> 8;
+    outputOffset += 2;
+
+    const matchStart = inputOffset;
+    let matchReference = reference;
+    inputOffset += 4;
+    matchReference += 4;
+    while (inputOffset < matchCopyLimit && input[inputOffset] === input[matchReference]) {
+      inputOffset += 1;
+      matchReference += 1;
+    }
+    const encodedMatchLength = inputOffset - matchStart - 4;
+    token |= Math.min(encodedMatchLength, 15);
+    output[tokenOffset] = token;
+    if (encodedMatchLength >= 15) writeLength(encodedMatchLength - 15);
+    anchor = inputOffset;
+  }
+
+  const literalLength = sourceLength - anchor;
+  const tokenOffset = outputOffset;
+  outputOffset += 1;
+  output[tokenOffset] = Math.min(literalLength, 15) << 4;
+  if (literalLength >= 15) writeLength(literalLength - 15);
+  output.set(input.subarray(anchor), outputOffset);
+  outputOffset += literalLength;
+  return output.slice(0, outputOffset);
+}
+
+
+
+
+
+
+const API = 'https://api.tfl.gov.uk';
+const TICK_MS = 5000;
+const ARRIVALS_MS = 30000;
+const LATER_ARRIVALS_MS = 120000;
+const RETRY_MS = 10000;
+const WATCH_RETRY_MS = 30000;
+const FIX_MAX_AGE_MS = 120000;
+const MAP_STEP_METRES = 4;
+const RESUME_MS = 3 * 60 * 60 * 1000;
+
+const can = (method) => !methods || methods.has(method);
+const $ = (id) => document.getElementById(id);
+const hud = $('hud').getContext('2d', { willReadFrequently: true });
+const gm = createGMPlugin();
+
+let methods = null; // null: an older host that does not list what it granted, so just try
+let recents = [];
+const chosen = { from: null, to: null };
+let request = null;
+let trip = null; // { cards, paths, progress, arrive, to }
+let mapPlace = null; // last position drawn, so GPS jitter does not resend the map every second
+let lastFix = null;
+let watchId = null;
+let watchRetryAt = 0; // 0: watching, or not allowed to
+const boards = new Map(); // live times per boarding stop
+const routeCache = new Map();
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function setStatus(text, error = false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', error);
+}
+
+// --- TfL -------------------------------------------------------------------------------
+
+async function tfl(path, signal, timeoutMs = 30000) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort);
+  const timer = setTimeout(abort, timeoutMs);
+  try {
+    const response = await fetch(API + path, { signal: controller.signal });
+    // 300 is the Journey Planner asking "which one did you mean?", not a failure.
+    if (response.ok || response.status === 300) return { status: response.status, body: await response.json() };
+    throw new Error({
+      400: 'TfL could not read that place. Try a station name or postcode.',
+      404: 'TfL found no route. This app only covers London.',
+      429: 'TfL is limiting requests. Wait a minute and try again.',
+    }[response.status] ?? `TfL is having trouble (HTTP ${response.status}). Try again shortly.`);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    if (controller.signal.aborted) throw new Error('TfL took too long to answer. Try again.');
+    if (error instanceof TypeError) throw new Error('No connection to TfL. Check your internet and try again.');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+async function routesFor(line) {
+  if (!routeCache.has(line)) {
+    const { body } = await tfl(`/Line/${encodeURIComponent(line)}/Route/Sequence/all?excludeCrowding=true`, null, RETRY_MS);
+    routeCache.set(line, parseRoutes(line, body));
+  }
+  return routeCache.get(line);
+}
+
+const boardKey = (card) => `${card.stopId}|${card.lineIds}|${card.alightId}`;
+
+/**
+ * Keep times for every train still to catch, not just the next one: the change may be at a
+ * platform with no signal. A failed try keeps what we have and is repeated soon, because a
+ * station's Wi-Fi may only last as long as the train stands there.
+ */
+function refreshArrivals() {
+  if (!trip) return;
+  trip.cards.slice(trip.progress.index).filter((card) => card.kind === 'board' && hasLiveTimes(card))
+    .forEach((card, index) => { void refreshBoard(card, index ? LATER_ARRIVALS_MS : ARRIVALS_MS); });
+}
+
+async function refreshBoard(card, every) {
+  const key = boardKey(card);
+  const slot = boards.get(key) ?? { items: [], fetchedAt: 0, triedAt: 0, loading: false };
+  boards.set(key, slot);
+  if (slot.loading || Date.now() - slot.fetchedAt < every || Date.now() - slot.triedAt < RETRY_MS) return;
+  slot.loading = true;
+  try {
+    const lines = card.lineIds.map(encodeURIComponent).join(',');
+    const [{ body }, ...routes] = await Promise.all([
+      tfl(`/Line/${lines}/Arrivals/${encodeURIComponent(card.stopId)}`, null, RETRY_MS),
+      ...(card.mode === 'bus' ? [] : card.lineIds.map(routesFor)),
+    ]);
+    slot.items = pickArrivals(body, card, routes.flat());
+    slot.fetchedAt = Date.now();
+  } catch (error) {
+    console.warn('Live arrivals unavailable', error.message);
+  } finally {
+    slot.loading = false;
+    slot.triedAt = Date.now();
+  }
+  render();
+}
+
+// --- Planning --------------------------------------------------------------------------
+
+async function currentPlace() {
+  if (!can('location.getCurrentPosition')) {
+    throw new Error('Location is not allowed. Type a starting point instead.');
+  }
+  let fix;
+  try {
+    fix = await gm.location.getCurrentPosition({ timeoutMs: 15000 });
+  } catch (error) {
+    throw new Error({
+      LOCATION_SERVICE_DISABLED: 'Location is switched off on this phone. Turn it on or type a starting point.',
+      SYSTEM_PERMISSION_DENIED: 'Location is not allowed for this app. Type a starting point instead.',
+      PERMISSION_DENIED: 'Location is not allowed. Type a starting point instead.',
+    }[error.code] ?? 'Could not find your location. Type a starting point instead.');
+  }
+  if (!inLondon(fix)) throw new Error('You are outside London. Type a starting point in London to plan a route.');
+  return { q: `${fix.latitude.toFixed(6)},${fix.longitude.toFixed(6)}`, label: 'Current location' };
+}
+
+/** Returns whether there is something to choose from in the results list. */
+async function search() {
+  request?.abort();
+  const mine = new AbortController();
+  request = mine;
+  $('go').disabled = true;
+  $('results').replaceChildren();
+  setStatus('Finding routes…');
+  try {
+    const typed = (field) => {
+      const text = placeFromCommand($(field).value);
+      return chosen[field] ?? (text ? { q: text, label: text } : null);
+    };
+    const to = typed('to');
+    const from = typed('from') ?? await currentPlace();
+    if (mine.signal.aborted) return false;
+    const path = `/Journey/JourneyResults/${pathText(from.q)}/to/${pathText(to.q)}`;
+    // The default planner leaves out walking all the way. TfL answers 404 when it is too far.
+    const onFoot = tfl(`${path}?mode=walking`, mine.signal).catch(() => null);
+    const { status, body } = await tfl(path, mine.signal).catch(async (error) => {
+      const walk = await onFoot;
+      if (walk?.body.journeys) return { status: 200, body: {} };
+      throw error;
+    });
+    if (status === 300) return showChoices(parseChoices(body));
+    const walks = ((await onFoot)?.body.journeys ?? []).slice(0, 1);
+    if (mine.signal.aborted) return false;
+    return showJourneys([...body.journeys ?? [], ...walks], to);
+  } catch (error) {
+    if (!mine.signal.aborted) setStatus(error.message, true);
+    return false;
+  } finally {
+    if (request === mine) { request = null; $('go').disabled = false; }
+  }
+}
+
+function setPlace(field, place) {
+  chosen[field] = place;
+  $(field).value = place?.label ?? '';
+}
+
+function listButton(onclick, ...children) {
+  return el('li', {}, el('button', { type: 'button', onclick }, ...children));
+}
+
+function showChoices({ field, options }) {
+  if (!options.length) {
+    setStatus(`No match for the ${field === 'from' ? 'starting point' : 'destination'}. Try a postcode or station name.`, true);
+    return false;
+  }
+  setStatus('');
+  $('results').replaceChildren(
+    el('h2', { textContent: field === 'from' ? 'Which starting point?' : 'Which destination?' }),
+    el('ul', { className: 'list' }, ...options.map((option) => listButton(
+      () => { setPlace(field, { q: option.q, label: option.label }); void search(); },
+      el('strong', { textContent: option.label }), el('span', { className: 'soft', textContent: option.area }),
+    ))),
+  );
+  return true;
+}
+
+function showJourneys(journeys, to) {
+  const usable = journeys.filter((journey) => journey.legs?.length);
+  if (!usable.length) { setStatus('TfL found no route between those places.', true); return false; }
+  setStatus('');
+  recents = [to, ...recents.filter((item) => item.q !== to.q)].slice(0, 5);
+  save('recents', recents);
+  $('results').replaceChildren(
+    el('h2', { textContent: `Routes to ${to.label}` }),
+    el('ul', { className: 'list' }, ...usable.map((journey) => {
+      const legs = journey.legs.map((leg) => {
+        const walk = leg.mode.id === 'walking';
+        return el('span', { className: walk ? 'leg' : 'leg ride', textContent: `${walk ? 'Walk' : lineName(leg)} · ${leg.duration} min` });
+      });
+      const fare = journey.fare?.totalCost;
+      const notes = [
+        fare ? `£${(fare / 100).toFixed(2)}` : '',
+        journey.legs.some((leg) => leg.disruptions?.length) ? 'Service alert on this route' : '',
+      ].filter(Boolean).join(' · ');
+      return listButton(
+        () => startTrip(journey, to),
+        el('span', { className: 'route-top' },
+          el('strong', { textContent: `${journey.duration} min` }),
+          el('span', { textContent: `${clock(journey.startDateTime)} to ${clock(journey.arrivalDateTime)}` })),
+        el('span', { className: 'legs' }, ...legs),
+        el('span', { className: 'soft', textContent: notes }),
+      );
+    })),
+  );
+  return true;
+}
+
+function showPlan() {
+  $('nav').hidden = true;
+  $('plan').hidden = false;
+  if ($('results').childElementCount || !recents.length) return;
+  $('results').replaceChildren(
+    el('h2', { textContent: 'Recent' }),
+    el('ul', { className: 'list' }, ...recents.map((place) => listButton(
+      () => { setPlace('to', place); void search(); }, el('strong', { textContent: place.label }),
+    ))),
+  );
+}
+
+// --- Navigation ------------------------------------------------------------------------
+
+function startTrip(journey, to) {
+  beginTrip({
+    cards: buildCards(journey), paths: buildPaths(journey), arrive: clock(journey.arrivalDateTime), to,
+    progress: { index: 0, enteredAt: Date.now() },
+  });
+}
+
+function beginTrip(next) {
+  trip = next;
+  saveTrip();
+  setStatus('');
+  $('plan').hidden = true;
+  $('nav').hidden = false;
+  window.scrollTo(0, 0);
+  glasses.reset();
+  renderSteps();
+  render();
+  refreshArrivals();
+  void startWatch();
+  // Fetch the streets around every walk now: there may be no signal on the way out of a station.
+  trip.cards.filter((card) => card.kind === 'walk' && card.turn === 'ARRIVE')
+    .forEach(({ leg }) => trip.paths?.[leg]?.forEach((point) => roadsNear(project(point), 200, render)));
+}
+
+function goTo(index) {
+  if (!trip || index < 0 || index >= trip.cards.length) return;
+  setProgress({ index, enteredAt: Date.now() });
+}
+
+function setProgress(progress) {
+  const moved = progress.index !== trip.progress.index;
+  trip.progress = progress;
+  if (moved) { setStatus(''); saveTrip(); renderSteps(); refreshArrivals(); }
+  render();
+}
+
+function leaveTrip() {
+  trip = null;
+  boards.clear();
+  save('trip', null);
+  void stopWatch();
+  void glasses.close();
+}
+
+function endTrip() {
+  request?.abort();
+  leaveTrip();
+  setStatus('');
+  $('results').replaceChildren();
+  setPlace('to', null);
+  setPlace('from', null);
+  showPlan();
+}
+
+/** A watch ends for good when no position arrives in time, as in a tunnel, so start it again later. */
+function watchFailed(error) {
+  watchId = null;
+  if (!trip) return;
+  const lost = ['TIMEOUT', 'POSITION_UNAVAILABLE'].includes(error.code);
+  watchRetryAt = lost ? Date.now() + WATCH_RETRY_MS : 0;
+  if (!lost) setStatus('No location, so steps will not advance by themselves. Use Next step.', true);
+}
+
+async function startWatch() {
+  watchRetryAt = 0;
+  if (watchId || !can('location.watchPosition')) return;
+  try {
+    ({ watchId } = await gm.location.watchPosition({ timeoutMs: 60000 }));
+    if (!trip) await stopWatch();
+  } catch (error) {
+    if (error.code !== 'BUSY') watchFailed(error);
+  }
+}
+
+async function stopWatch() {
+  const id = watchId;
+  watchId = null;
+  watchRetryAt = 0;
+  lastFix = null;
+  mapPlace = null;
+  if (id) await gm.location.clearWatch(id).catch(() => {});
+}
+
+async function replan() {
+  // Keep the current directions until there is something to replace them with.
+  const old = trip;
+  const fix = lastFix && Date.now() - lastFix.timestamp < FIX_MAX_AGE_MS ? lastFix : null;
+  setPlace('from', null);
+  if (fix) chosen.from = { q: `${fix.latitude.toFixed(6)},${fix.longitude.toFixed(6)}`, label: '' };
+  setPlace('to', old.to);
+  $('replan').disabled = true;
+  const found = await search();
+  $('replan').disabled = false;
+  if (found && trip === old) { leaveTrip(); showPlan(); }
+  // Coordinates go stale as you walk; the next search should take a fresh fix.
+  if (!$('from').value) chosen.from = null;
+}
+
+function mapView() {
+  const { cards, paths, progress } = trip;
+  const card = cards[progress.index];
+  const path = paths?.[card.leg];
+  if (!path || card.kind === 'board' || progress.offRoute) return null;
+  // Browsing ahead, or no GPS: show the street where this step begins instead.
+  const live = Boolean(lastFix) && progress.gap < 1000 + (card.meters ?? 5000);
+  const before = cards[progress.index - 1];
+  let place = before?.kind === 'walk' && before.leg === card.leg ? before : { lat: path[0][0], lon: path[0][1] };
+  if (live) {
+    place = { lat: lastFix.latitude, lon: lastFix.longitude };
+    if (mapPlace && distance(mapPlace, place) < MAP_STEP_METRES) place = mapPlace;
+    mapPlace = place;
+  }
+  const zoom = card.kind === 'ride' ? 4 : 1;
+  const here = project([place.lat, place.lon]);
+  return {
+    here, live, zoom, target: project([card.lat, card.lon]), path: path.map(project),
+    roads: roadsNear(here, 200 * zoom, render),
+  };
+}
+
+function render() {
+  if (!trip) return;
+  const board = nextBoard(trip.cards, trip.progress.index);
+  const live = board && boards.get(boardKey(board));
+  const view = describe({ ...trip, arrivals: live?.items, arrivalsAt: live?.fetchedAt, now: Date.now() });
+  drawHud(hud, view, mapView());
+  const spoken = `${view.head}, ${view.big}`;
+  if ($('spoken').textContent !== spoken) $('spoken').textContent = spoken;
+  $('prev').disabled = trip.progress.index === 0;
+  $('next').disabled = trip.progress.index === trip.cards.length - 1;
+  void glasses.present();
+}
+
+function renderSteps() {
+  const { cards, progress } = trip;
+  $('steps').replaceChildren(...cards.map((card, index) => {
+    const button = el('button', { type: 'button', textContent: cardText(card), onclick: () => goTo(index) });
+    button.classList.toggle('ride', Boolean(card.mode));
+    button.classList.toggle('done', index < progress.index);
+    if (index === progress.index) button.setAttribute('aria-current', 'step');
+    return el('li', {}, button);
+  }));
+  $('alerts').replaceChildren(...cards.filter((card, index) => card.alerts?.length && index >= progress.index)
+    .map((card) => el('details', {}, el('summary', { textContent: `${card.line}: service alert` }),
+      ...card.alerts.map((text) => el('p', { textContent: text })))));
+}
+
+// --- Glasses ---------------------------------------------------------------------------
+
+const glasses = {
+  sent: null, open: false, busy: false, dirty: false, lz4: true,
+  reset() { this.sent = null; this.open = false; },
+  async present() {
+    if (this.busy) { this.dirty = true; return; }
+    this.busy = true;
+    try {
+      do {
+        this.dirty = false;
+        if (!trip) break;
+        const pixels = toGray4(hud);
+        if (this.sent?.every((byte, index) => byte === pixels[index])) break;
+        if (!this.open) { await gm.display.createPage(); this.open = true; }
+        await this.send(pixels);
+        this.sent = pixels;
+        $('device').textContent = '';
+      } while (this.dirty);
+    } catch (error) {
+      // Nothing is marked as sent, so the next tick retries the whole card.
+      this.reset();
+      $('device').textContent = error.code === 'DEVICE_DISCONNECTED'
+        ? 'Glasses disconnected. Directions continue here.'
+        : 'Glasses are not updating. Directions continue here.';
+      console.warn('Glasses update failed', error.code, error.message);
+    } finally {
+      this.busy = false;
+      // A trip that ended while a card was being sent must not leave that card behind.
+      if (!trip) await this.close();
+    }
+  },
+  async send(pixels) {
+    const geometry = { x: 20, y: 39, width: WIDTH, height: HEIGHT, stride: WIDTH / 2 };
+    if (this.lz4) {
+      try {
+        await gm.display.updateImageLz4({
+          ...geometry, decodedSize: pixels.length, dataBase64: toBase64(lz4CompressBlock(pixels)),
+        });
+        return;
+      } catch (error) {
+        if (!['METHOD_NOT_FOUND', 'CAPABILITY_UNAVAILABLE'].includes(error.code)) throw error;
+        this.lz4 = false;
+      }
+    }
+    await gm.display.updateImage({ ...geometry, dataBase64: toBase64(pixels) });
+  },
+  async close() {
+    if (this.busy || !this.open) return;
+    this.reset();
+    await gm.display.closePage().catch(() => {});
+  },
+};
+
+// --- Storage and startup ---------------------------------------------------------------
+
+function save(key, value) {
+  if (!can('storage.set')) return;
+  const write = value === null ? gm.storage.remove(key) : gm.storage.set(key, value);
+  write.catch((error) => console.warn(`Could not save ${key}`, error.message));
+}
+
+const saveTrip = () => save('trip', { ...trip, savedAt: Date.now() });
+
+async function load(key) {
+  if (!can('storage.get')) return null;
+  return (await gm.storage.get(key).catch(() => ({}))).value ?? null;
+}
+
+function tick() {
+  if (!trip) return;
+  render();
+  refreshArrivals();
+  if (watchRetryAt && Date.now() > watchRetryAt) void startWatch();
+}
+
+$('search').addEventListener('submit', (event) => { event.preventDefault(); void search(); });
+for (const field of ['from', 'to']) $(field).addEventListener('input', () => { chosen[field] = null; });
+$('next').addEventListener('click', () => goTo(trip.progress.index + 1));
+$('prev').addEventListener('click', () => goTo(trip.progress.index - 1));
+$('end').addEventListener('click', endTrip);
+$('replan').addEventListener('click', () => void replan());
+
+async function start() {
+  try {
+    await gm.ready();
+    const granted = (await gm.runtime.getCapabilities()).methods;
+    methods = granted ? new Set(granted) : null;
+    gm.location.onPosition((fix) => {
+      if (!trip) return;
+      lastFix = fix;
+      setProgress(track(trip.progress, trip.cards, fix, trip.paths?.[trip.cards[trip.progress.index].leg]));
+      // Position events keep arriving with the phone locked, when page timers may be throttled.
+      refreshArrivals();
+    });
+    gm.location.onError(({ error }) => watchFailed(error));
+    gm.device.onButton(({ action }) => {
+      if (!trip) return;
+      if (action === 'single') goTo(trip.progress.index + 1);
+      else if (action === 'double') goTo(trip.progress.index - 1);
+    });
+    gm.device.onConnection(() => { glasses.reset(); render(); });
+    if (can('device.subscribeEvents')) {
+      await gm.device.subscribeEvents(['button', 'connection'])
+        .catch((error) => console.warn('Glasses buttons unavailable', error.code));
+    }
+    recents = await load('recents') ?? [];
+    const saved = await load('trip');
+    setInterval(tick, TICK_MS);
+    setStatus('');
+    if (saved && Date.now() - saved.savedAt < RESUME_MS) beginTrip(saved);
+    else showPlan();
+  } catch (error) {
+    setStatus(`Could not connect to the MemoMind app (${error.code ?? error.message}). Close and reopen this plugin.`, true);
+  }
+}
+
+window.addEventListener('pagehide', () => { trip = null; void stopWatch(); gm.close(); });
+void start();
+</script>
+</head>
+<body>
+  <main>
+    <p id="status" role="status">Connecting…</p>
+
+    <section id="plan" hidden>
+      <h1>Where to?</h1>
+      <p class="soft">A phone demo of directions made for smart glasses. The black screen shows what the glasses would show.</p>
+      <form id="search">
+        <label for="to">Destination</label>
+        <input id="to" placeholder="Station, postcode or place" autocomplete="off" enterkeyhint="search" maxlength="100" required>
+        <label for="from">Starting from</label>
+        <input id="from" placeholder="Current location" autocomplete="off" enterkeyhint="search" maxlength="100">
+        <button id="go" class="primary" type="submit">Find routes</button>
+      </form>
+      <button id="sample" type="button">Try London Eye to Tower of London</button>
+      <div id="results"></div>
+    </section>
+
+    <section id="nav" hidden>
+      <canvas id="hud" width="560" height="272" aria-hidden="true"></canvas>
+      <p class="credit">
+        <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a>
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
+      </p>
+      <p id="spoken" class="sr-only" aria-live="polite"></p>
+      <p id="device"></p>
+      <div class="controls">
+        <button id="prev" type="button">Previous</button>
+        <button id="next" class="primary" type="button">Next step</button>
+      </div>
+      <div id="alerts"></div>
+      <ol id="steps"></ol>
+      <div class="controls">
+        <button id="replan" type="button">Replan from here</button>
+        <button id="end" type="button">End journey</button>
+      </div>
+    </section>
+
+    <footer>
+      Powered by TfL Open Data. Contains OS data © Crown copyright and database rights 2016 and
+      Geomni UK Map data © and database rights 2019. Map:
+      <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>
+      <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> Data from
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>.
+      Unofficial app, not affiliated with or endorsed by TfL.
+      Your start and destination go to TfL to plan the route, and the map server sees which area you load.
+      Recent places and your current journey are kept only in this browser.
+    </footer>
+  </main>
+</body>
+</html>
