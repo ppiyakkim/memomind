@@ -1,9 +1,7 @@
 import { createGMPlugin } from './vendor/gm-plugin-web-sdk.esm.js';
 import { opusRecordingToWav } from './vendor/recording-playback.js';
 import { compressLz4 } from './lz4.js';
-import {
-  MAX_SYMBOLS, MarketError, describeChange, fetchQuotes, formatPrice, isTradingNow, isUsMarketOpen, marketOf, providerOf,
-} from './market.js';
+import { MAX_SYMBOLS, MarketError, REFRESH_MS, describeChange, fetchQuotes, findCompany, formatPrice } from './market.js';
 import { lookup } from './ask.js';
 import { GEOMETRY, HEIGHT, WIDTH, draw, packGray4 } from './screen.js';
 
@@ -15,13 +13,14 @@ canvas.height = HEIGHT;
 const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
 
 const state = {
-  symbols: ['AAPL', 'NVDA', 'TSLA'], quotes: {}, errors: {}, selected: 0, detail: false, notice: '',
+  symbols: ['AAPL', 'NVDA', 'TSLA'], quotes: {}, errors: {}, selected: 0, notice: '',
+  view: 'list', // 'list', 'news' or 'chart'
+  news: {}, // symbol -> {items, at}
   asked: null, // symbol shown as the answer to a question, possibly outside the watchlist
   prompt: null, // {title, hint} covering the screen while listening, searching or failing
 };
-const KEY_NAMES = ['gemini', 'kr', 'twelve', 'alpha'];
-let keys = {};
-const triedAt = {}; // last request per symbol, so a failing one cannot drain a daily quota
+let geminiKey = '';
+let triedAt = 0; // last watchlist request, so failures do not repeat every minute
 let closed = false;
 
 // ---- Glasses display ----
@@ -96,14 +95,14 @@ function renderList() {
     if (quote) {
       const change = describeChange(quote);
       const tone = change.direction > 0 ? 'up' : change.direction < 0 ? 'down' : '';
-      if (providerOf(symbol).eod) open.append(element('small', '', `${quote.date} 종가`));
+      open.append(element('small', '', `${quote.date} 종가`));
       open.append(element('span', '', formatPrice(quote.price, quote)), element('span', tone, `${change.arrow} ${change.percent}`));
     } else open.append(element('span', 'error', state.errors[symbol] ?? '불러오는 중'));
     open.addEventListener('click', () => {
-      state.detail = !(state.detail && !state.asked && state.selected === index);
+      const same = state.view !== 'list' && !state.asked && state.selected === index;
       state.asked = null;
       state.selected = index;
-      render();
+      show(same ? 'list' : 'news');
     });
     const remove = element('button', 'remove', '삭제');
     remove.type = 'button';
@@ -117,8 +116,14 @@ function renderList() {
 function render() {
   renderList();
   $('keep').hidden = !state.asked || state.symbols.includes(state.asked);
-  const usQuotes = Object.entries(state.quotes).filter(([symbol]) => marketOf(symbol) === 'US').map(([, quote]) => quote);
-  draw(ctx, { ...state, hasKey: KEY_NAMES.some((name) => keys[name]), marketOpen: isTradingNow(new Date(), usQuotes) });
+  const symbol = state.asked ?? state.symbols[state.selected];
+  const items = (state.view !== 'list' && state.news[symbol]?.items) || [];
+  $('news').replaceChildren(...items.map(({ title, publisher, at }) => {
+    const row = element('li', '', title);
+    row.append(element('small', '', `${publisher} · ${new Date(at).toLocaleDateString('ko-KR')}`));
+    return row;
+  }));
+  draw(ctx, state);
   void present();
 }
 
@@ -134,45 +139,52 @@ async function save(key, value) {
 const saveQuotes = () => save('stocks.quotes',
   Object.fromEntries(Object.entries(state.quotes).filter(([symbol]) => state.symbols.includes(symbol))));
 
-let queue = Promise.resolve();
-// Requests run one after another so results never overwrite newer ones.
-function load(symbols) {
-  for (const symbol of symbols) triedAt[symbol] = Date.now();
-  queue = queue.then(() => loadNow(symbols));
-  return queue;
-}
-
-async function loadNow(requested) {
-  const symbols = requested.filter((symbol) => state.symbols.includes(symbol));
-  if (!symbols.length || closed) return;
+let loading = false;
+async function load() {
+  if (loading || closed || !state.symbols.length) return;
+  loading = true;
+  triedAt = Date.now();
   $('refresh').disabled = true;
-  try {
-    const { quotes, errors } = await fetchQuotes(symbols, keys);
-    if (closed) return;
-    for (const symbol of symbols) {
-      if (!state.symbols.includes(symbol)) continue; // removed while loading
-      delete state.errors[symbol];
-      // Keep the last good quote when only this update failed.
-      if (quotes[symbol]) state.quotes[symbol] = { ...quotes[symbol], name: quotes[symbol].name || state.quotes[symbol]?.name || '' };
-      else state.errors[symbol] = errors[symbol];
-    }
-    state.notice = state.symbols.some((symbol) => state.errors[symbol] && state.quotes[symbol]) ? '갱신 실패' : '';
-    const failed = Object.entries(errors).map(([symbol, message]) => `${symbol}: ${message}`);
-    setStatus(failed.join(' / ') || `${new Date().toLocaleTimeString('ko-KR')}에 갱신했어요`);
-    await saveQuotes();
-  } finally {
-    $('refresh').disabled = closed;
-    if (!closed) render();
+  const symbols = [...state.symbols];
+  const { quotes, errors } = await fetchQuotes(symbols);
+  loading = false;
+  if (closed) return;
+  $('refresh').disabled = false;
+  for (const symbol of symbols.filter((item) => state.symbols.includes(item))) { // may be removed meanwhile
+    delete state.errors[symbol];
+    // Keep the last good quote when only this update failed, and the name the user knows.
+    if (quotes[symbol]) state.quotes[symbol] = { ...quotes[symbol], name: state.quotes[symbol]?.name || quotes[symbol].name };
+    else state.errors[symbol] = errors[symbol];
   }
+  state.notice = state.symbols.some((symbol) => state.errors[symbol] && state.quotes[symbol]) ? '갱신 실패' : '';
+  const failed = [...new Set(Object.values(errors))];
+  setStatus(failed.join(' / ') || `${new Date().toLocaleTimeString('ko-KR')}에 갱신했어요`);
+  render();
+  await saveQuotes();
 }
-
-const ageOf = (symbol) => Date.now() - Math.max(state.quotes[symbol]?.at ?? 0, triedAt[symbol] ?? 0);
 
 function refresh() {
-  // A failed symbol may retry at once; fresh ones wait so taps cannot drain the free quota.
-  const stale = state.symbols.filter((symbol) => state.errors[symbol] || ageOf(symbol) >= providerOf(symbol).refreshMs / 5);
-  if (!stale.length) return setStatus('이미 최신 시세예요. 잠시 뒤에 다시 시도하세요');
-  void load(stale);
+  if (Date.now() - triedAt < 60_000 && !Object.keys(state.errors).length) return setStatus('이미 최신 종가예요');
+  void load();
+}
+
+// Changes the page and loads headlines when the news page needs them.
+function show(view) {
+  state.view = view;
+  render();
+  const symbol = state.asked ?? state.symbols[state.selected];
+  if (view === 'news' && symbol && !(Date.now() - state.news[symbol]?.at < REFRESH_MS)) void loadNews(symbol);
+}
+
+async function loadNews(symbol) {
+  state.news[symbol] = { at: Date.now() }; // also stops a second request while this one runs
+  let items = null;
+  try {
+    const found = await findCompany(symbol);
+    if (found.symbol === symbol) items = found.news;
+  } catch { /* shown as failed news */ }
+  state.news[symbol] = { items, at: items ? Date.now() : 0 };
+  if (!closed) render();
 }
 
 // ---- Questions ----
@@ -190,19 +202,20 @@ function cancelQuestion() {
   recording?.stop().catch(() => {});
   recording = null;
   state.asked = null;
-  state.detail = false;
+  state.view = 'list';
   setPrompt(null);
 }
 
 async function answer(input, id) {
-  setPrompt('주가를 찾는 중', input.text ?? '');
+  setPrompt('찾는 중', input.text ?? '');
   try {
-    const { symbol, quote } = await lookup(input, keys);
+    const { symbol, quote, news } = await lookup(input, geminiKey);
     if (id !== question || closed) return;
     state.quotes[symbol] = quote;
     delete state.errors[symbol];
-    triedAt[symbol] = Date.now();
+    state.news[symbol] = { items: news, at: news ? Date.now() : 0 };
     state.asked = symbol;
+    state.view = 'news';
     setPrompt(null);
     const change = describeChange(quote);
     setStatus(`${quote.name || symbol} ${formatPrice(quote.price, quote)} (${change.percent})`);
@@ -227,7 +240,7 @@ async function listen() {
   question += 1;
   const id = question;
   state.asked = null;
-  if (!keys.gemini) return failQuestion(new MarketError('휴대폰에서 Gemini 키를 입력하세요'), id);
+  if (!geminiKey) return failQuestion(new MarketError('휴대폰에서 Gemini 키를 입력하세요'), id);
   setPrompt('마이크 준비 중');
   try {
     const session = await gm.audio.openRecording({
@@ -236,7 +249,7 @@ async function listen() {
     });
     if (id !== question) return void session.stop().catch(() => {});
     recording = session;
-    setPrompt('듣고 있어요', '예: 삼성전자 주가 얼마야? · 클릭하면 바로 찾기');
+    setPrompt('듣고 있어요', '예: 도요타 주가 얼마야? · 클릭하면 바로 찾기');
   } catch (error) {
     failQuestion(error, id);
   }
@@ -247,7 +260,7 @@ async function finishListening() {
   const id = question;
   if (!session) return;
   recording = null;
-  setPrompt('주가를 찾는 중');
+  setPrompt('찾는 중');
   try {
     const wav = await opusRecordingToWav(await session.stop());
     const wavBase64 = toBase64(new Uint8Array(await wav.arrayBuffer()));
@@ -262,7 +275,7 @@ async function removeSymbol(symbol) {
   delete state.quotes[symbol];
   delete state.errors[symbol];
   state.selected = Math.max(0, Math.min(state.selected, state.symbols.length - 1));
-  if (!state.symbols.length) state.detail = false;
+  if (!state.symbols.length) state.view = 'list';
   render();
   await save('stocks.symbols', state.symbols);
   await saveQuotes();
@@ -279,35 +292,25 @@ $('keep').addEventListener('click', async () => {
   state.symbols = [...state.symbols, state.asked];
   state.selected = state.symbols.length - 1;
   state.asked = null;
-  state.detail = true;
   $('question').value = '';
   render();
   await save('stocks.symbols', state.symbols);
   await saveQuotes();
 });
 
-function showKeys() {
-  for (const name of KEY_NAMES) {
-    $(`key-${name}`).value = '';
-    $(`key-${name}`).placeholder = keys[name] ? '저장됨. 바꾸려면 새 키를 입력하세요' : '';
-  }
-}
-async function setKeys(next) {
-  keys = next;
-  showKeys();
-  setStatus('키 설정을 저장했어요');
-  render();
-  await save('stocks.keys', keys);
-  await load(state.symbols.filter((symbol) => keys[providerOf(symbol).key]));
+async function setKey(value) {
+  geminiKey = value;
+  $('key').value = '';
+  $('key').placeholder = value ? '저장됨. 바꾸려면 새 키를 입력하세요' : '';
+  $('settings').open = !value;
+  setStatus(value ? 'Gemini 키를 저장했어요' : 'Gemini 키를 지웠어요');
+  await save('stocks.geminiKey', value);
 }
 $('key-form').addEventListener('submit', (event) => {
   event.preventDefault();
-  const entered = KEY_NAMES.map((name) => [name, $(`key-${name}`).value.trim()]).filter(([, value]) => value);
-  if (!entered.length) return setStatus('새로 입력한 키가 없어요');
-  $('settings').open = false;
-  void setKeys({ ...keys, ...Object.fromEntries(entered) });
+  void setKey($('key').value.trim());
 });
-$('clear-keys').addEventListener('click', () => void setKeys({}));
+$('clear-key').addEventListener('click', () => void setKey(''));
 $('refresh').addEventListener('click', refresh);
 
 // ---- Glasses input ----
@@ -316,7 +319,7 @@ function move(step) {
   if (!count || state.prompt) return;
   state.asked = null;
   state.selected = (state.selected + step + count) % count;
-  render();
+  show(state.view);
 }
 
 const gestures = { left: -1, headRaise: -1, right: 1, headLower: 1 };
@@ -326,8 +329,8 @@ gm.device.onButton(({ action }) => {
   else if (action === 'double') refresh();
   else if (action !== 'single') return;
   else if (recording) void finishListening();
-  else if (state.prompt || state.asked) cancelQuestion();
-  else if (state.symbols.length) { state.detail = !state.detail; render(); }
+  else if (state.prompt || (state.asked && state.view === 'chart')) cancelQuestion();
+  else if (state.asked || state.symbols.length) show({ list: 'news', news: 'chart', chart: 'list' }[state.view]);
 });
 gm.device.onConnection((event) => {
   connected = event.connected;
@@ -350,30 +353,26 @@ async function start() {
     const symbols = await read('stocks.symbols');
     if (Array.isArray(symbols)) state.symbols = symbols;
     state.quotes = (await read('stocks.quotes')) ?? {};
-    keys = (await read('stocks.keys')) ?? {};
+    geminiKey = (await read('stocks.geminiKey')) ?? '';
   } catch (error) {
     setStatus(`시작하지 못했어요 (${error.code ?? 'ERROR'}). 권한을 확인하고 다시 여세요`);
     return;
   }
   for (const button of document.querySelectorAll('button')) button.disabled = false;
-  const hasKey = KEY_NAMES.some((name) => keys[name]);
-  $('settings').open = !hasKey;
-  showKeys();
-  setStatus(hasKey ? '저장된 시세를 보여주는 중' : '무료 API 키를 입력하면 시세를 불러와요');
+  if (geminiKey) $('key').placeholder = '저장됨. 바꾸려면 새 키를 입력하세요';
+  setStatus('저장된 종가를 보여주는 중');
   render();
   try {
     await gm.device.subscribeEvents(['button', 'imuGesture', 'connection']);
   } catch {
     setStatus('안경 조작 권한이 없어요. 휴대폰에서 종목을 눌러 이동하세요');
   }
-  const loadDue = (isDue) => {
-    const due = state.symbols.filter((symbol) => keys[providerOf(symbol).key]
-      && ageOf(symbol) >= providerOf(symbol).refreshMs && isDue(symbol));
-    if (due.length) void load(due);
+  const loadDue = () => {
+    const oldest = Math.min(...state.symbols.map((symbol) => state.quotes[symbol]?.at ?? 0));
+    if (Date.now() - oldest >= REFRESH_MS && Date.now() - triedAt >= REFRESH_MS / 12) void load();
   };
-  loadDue(() => true);
-  // US prices move only in market hours; five minutes of grace picks up the close.
-  setInterval(() => loadDue((symbol) => marketOf(symbol) !== 'US' || isUsMarketOpen(new Date(), 5)), 60_000);
+  loadDue();
+  setInterval(loadDue, 60_000);
 }
 
 window.addEventListener('pagehide', () => { closed = true; gm.close(); });

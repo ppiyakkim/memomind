@@ -1,7 +1,7 @@
 {
   "id": "com.example.stock-glance",
   "name": "Stock Glance",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "entry": "index.html",
   "bridgeVersion": "2.0",
   "schemaVersion": 2,
@@ -10,17 +10,17 @@
     {
       "name": "storage",
       "required": true,
-      "reason": "관심종목과 API 키 저장"
+      "reason": "관심종목과 Gemini 키 저장"
     },
     {
       "name": "network",
       "required": true,
-      "reason": "시세 조회와 종목 질문"
+      "reason": "종가와 뉴스 조회, 회사 질문"
     },
     {
       "name": "display",
       "required": true,
-      "reason": "안경에 시세 표시"
+      "reason": "안경에 종가와 뉴스 표시"
     },
     {
       "name": "device.events",

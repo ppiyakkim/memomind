@@ -1,147 +1,129 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  MarketError, describeChange, fetchQuotes, formatPrice, isTradingNow, isUsMarketOpen, marketOf, normalizeSymbol,
-  parseAlpha, parseKorean,
-} from '../../examples/stock-glance/market.js';
+import { readFile } from 'node:fs/promises';
+import { MarketError, RELAY, describeChange, fetchQuotes, findCompany, formatPrice } from '../../examples/stock-glance/market.js';
 import { lookup } from '../../examples/stock-glance/ask.js';
 import { packGray4 } from '../../examples/stock-glance/screen.js';
+import { GET, parseChart, pickNews, shortName } from '../../examples/stock-glance-relay/api/stock.mjs';
 
-const bar = (close, datetime) => ({ datetime, open: '100', high: '112', low: '99', close: String(close) });
-const series = (...closes) => ({
-  meta: { exchange: 'NASDAQ', currency: 'USD' }, status: 'ok',
-  values: closes.map((close, index) => bar(close, `2026-12-${30 - index}`)),
+const DAY = 86_400;
+const START = 1_798_675_200; // 2026-12-31 00:00 UTC
+const chart = (closes, session, gmtoffset = 0) => ({ chart: { result: [{
+  meta: { symbol: 'X', longName: 'Example Motor Corp', currency: 'JPY', fullExchangeName: 'Tokyo', gmtoffset, currentTradingPeriod: { regular: session } },
+  timestamp: closes.map((_, i) => START + (i - closes.length + 1) * DAY),
+  indicators: { quote: [{ open: closes, high: closes, low: closes, close: closes }] },
+}] } });
+
+test('relay reports the last completed session, never a price still moving', () => {
+  const session = { start: START, end: START + 6 * 3600 };
+  const closes = [100, null, 110, 121];
+  const during = parseChart(chart(closes, session), START + 3600);
+  assert.deepEqual([during.price, during.previousClose, during.date], [110, 100, '2026-12-30']);
+  const after = parseChart(chart(closes, session), session.end + 3600);
+  assert.deepEqual([after.price, after.previousClose, after.date, after.closes], [121, 110, '2026-12-31', [100, 110, 121]]);
+  // Sydney's session starts on the previous UTC day; the date must be local.
+  const sydney = chart([1, 2], undefined, 11 * 3600);
+  sydney.chart.result[0].timestamp = [START - DAY - 3600, START - 3600];
+  assert.equal(parseChart(sydney).date, '2026-12-31');
+  assert.equal(parseChart({ chart: { result: null } }), null);
 });
-const koreanItem = (basDt, clpr, vs, extra = {}) => ({
-  basDt, srtnCd: '005930', itmsNm: '삼성전자', mrktCtg: 'KOSPI', clpr, vs, mkp: '100', hipr: '120', lopr: '90', ...extra,
+
+test('relay keeps only headlines about the company, at most four', () => {
+  const item = (title, ...relatedTickers) => ({ title, relatedTickers, publisher: 'P', providerPublishTime: 1 });
+  const news = pickNews([
+    item('Unrelated', 'RS'), item('Sector update', 'NESN.SW'), item('Nestlé raises prices'), item('Nestlé raises prices'),
+    item('NESTLE one'), item('Nestle two'), item('Nestle three'),
+  ], 'Nestle', 'NESN.SW');
+  assert.deepEqual(news.map(({ title }) => title), ['Nestlé raises prices', 'NESTLE one', 'Nestle two', 'Nestle three']);
+  assert.deepEqual(['Samsung Electronics Co., Ltd.', 'The Coca-Cola Company', 'Nestlé S.A.', 'TOYOTA MOTOR CORP', 'Visa'].map(shortName),
+    ['Samsung Electronics', 'Coca-Cola', 'Nestlé', 'TOYOTA MOTOR', 'Visa']);
 });
-const korean = (...item) => ({ response: { header: { resultCode: '00' }, body: { items: { item } } } });
-const samsung = korean(koreanItem('20261229', '100', '5'), koreanItem('20261230', '110', '-10'));
-const gemini = (answer) => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] });
-const ALL = { twelve: 't-secret', kr: 'k-secret', alpha: 'a-secret', gemini: 'g-secret' };
-// Routes each provider to a canned reply and records what was requested.
-function server(replies) {
+
+test('relay refuses anything but its two lookups, before any upstream call', async (t) => {
+  const upstream = t.mock.method(globalThis, 'fetch', () => { throw new Error('offline'); });
+  for (const query of ['', 'symbols=a/../b', 'symbols=A&q=B', `q=${'x'.repeat(81)}`, `symbols=${'ABCDEFGHI'.split('')}`]) {
+    assert.equal((await GET(new Request(`http://x/api/stock?${query}`))).status, 400, query);
+  }
+  assert.equal(upstream.mock.callCount(), 0);
+  const failed = await GET(new Request('http://x/api/stock?q=toyota'));
+  assert.deepEqual([failed.status, failed.headers.get('cache-control')], [502, 'no-store']);
+});
+
+const quote = (name, price = 110) => ({ name, price, previousClose: 100, open: 100, high: 112, low: 99, currency: 'JPY', date: '2026-12-30', closes: [100, price] });
+const json = (body, status = 200) => ({ status, json: async () => body });
+const gemini = (answer) => json({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] });
+// companies: {query: [symbol, name]}; records every relay query and Gemini request.
+function server(companies, geminiReply) {
   const calls = [];
   const fetchImpl = async (input, init) => {
     const url = new URL(input);
-    calls.push({ host: url.hostname, query: Object.fromEntries(url.searchParams), init });
-    const reply = replies[url.hostname];
-    if (!reply) throw new Error(`failed ${url}`);
-    const { status = 200, body } = typeof reply === 'function' ? reply(url) : { body: reply };
-    return { status, json: async () => body };
+    if (url.hostname === 'generativelanguage.googleapis.com') {
+      calls.push(init);
+      return geminiReply;
+    }
+    const q = url.searchParams.get('q');
+    calls.push(q);
+    const [symbol, name] = companies[q] ?? [null];
+    return json({ symbol, quote: symbol && quote(name), news: [] });
   };
   return { calls, fetchImpl };
 }
-const TWELVE = 'api.twelvedata.com';
-const KR = 'apis.data.go.kr';
-const GEMINI = 'generativelanguage.googleapis.com';
 
-test('routes symbols to markets', () => {
-  assert.deepEqual(['005930', '0126Z0', 'TSCO.LON', '600104.SHH', 'AAPL', 'BRK.B'].map(marketOf),
-    ['KR', 'KR', 'GLOBAL', 'GLOBAL', 'US', 'US']);
-  assert.deepEqual([' brk.b ', '005930.KS', 'tsco.lon', 'AAPL,MSFT', '삼성전자', '삼성전자 주가 얼마야?', ''].map(normalizeSymbol),
-    ['BRK.B', '005930', 'TSCO.LON', null, null, null, null]);
+test('app page may only reach the configured relay and Gemini', async () => {
+  const html = await readFile(new URL('../../examples/stock-glance/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes(`connect-src ${new URL(RELAY).origin} https://generativelanguage.googleapis.com;`));
 });
 
-test('reads US quotes, newest bar first, with per-symbol errors', async () => {
-  const { fetchImpl } = server({ [TWELVE]: { AAPL: series(95, 100, 90), NOPE: { code: 404, status: 'error' }, BAD: series('x', 1) } });
-  const { quotes, errors } = await fetchQuotes(['AAPL', 'NOPE', 'BAD', 'GONE'], ALL, fetchImpl);
-  assert.deepEqual([quotes.AAPL.price, quotes.AAPL.previousClose, quotes.AAPL.closes], [95, 100, [90, 100, 95]]);
-  assert.deepEqual(Object.keys(errors), ['NOPE', 'BAD', 'GONE']);
-  const single = await fetchQuotes(['AAPL'], ALL, server({ [TWELVE]: series(110, 100) }).fetchImpl);
-  assert.equal(single.quotes.AAPL.price, 110);
+test('watchlist separates unknown, broken and unreachable symbols', async () => {
+  const body = { quotes: { A: quote('A'), BAD: { ...quote('B'), price: null } }, errors: { NOPE: 'not_found', DOWN: 'unavailable' } };
+  const { quotes, errors } = await fetchQuotes(['A', 'BAD', 'NOPE', 'DOWN'], async () => json(body));
+  assert.equal(quotes.A.price, 110);
+  assert.deepEqual(Object.keys(errors), ['BAD', 'NOPE', 'DOWN']);
+  assert.match(errors.NOPE, /찾을 수 없/);
+  const offline = await fetchQuotes(['A'], async () => { throw new Error('x'); });
+  assert.match(offline.errors.A, /연결할 수 없/);
+  await assert.rejects(findCompany('A', async () => json({}, 502)), MarketError);
 });
 
-test('reads Korean quotes: sorts by date and uses the official change', () => {
-  const { symbol, quote } = parseKorean(samsung, 7);
-  assert.deepEqual([symbol, quote.name, quote.price, quote.previousClose, quote.date, quote.closes],
-    ['005930', '삼성전자', 110, 120, '2026-12-30', [100, 110]]);
-  const failure = (code) => ({ OpenAPI_ServiceResponse: { cmmMsgHeader: { returnReasonCode: code } } });
-  assert.throws(() => parseKorean(failure('30'), 0), /키를 확인/);
-  assert.throws(() => parseKorean(failure('22'), 0), /한도/);
-  assert.throws(() => parseKorean(korean(), 0), /찾을 수 없/);
+test('a spoken question resolves to the home listing and keeps the spoken name', async () => {
+  const { calls, fetchImpl } = server({ '7203.T': ['7203.T', 'Toyota Motor Corporation'] },
+    gemini({ found: true, symbol: '7203.T', english: 'Toyota Motor', name: '도요타' }));
+  const result = await lookup({ wavBase64: 'UklGRg==' }, 'g-secret', fetchImpl);
+  assert.deepEqual([result.symbol, result.quote.name], ['7203.T', '도요타']);
+  assert.deepEqual(JSON.parse(calls[0].body).contents[0].parts, [{ inlineData: { mimeType: 'audio/wav', data: 'UklGRg==' } }]);
+  assert.equal(calls[0].headers['x-goog-api-key'], 'g-secret');
 });
 
-test('rejects a Korean code that only partly matches, and accepts an encoded key', async () => {
-  const { fetchImpl, calls } = server({ [KR]: samsung });
-  const { errors } = await fetchQuotes(['005931'], { kr: 'a%2Bb%3D%3D' }, fetchImpl);
-  assert.match(errors['005931'], /찾을 수 없/);
-  assert.equal(calls[0].query.serviceKey, 'a+b==');
+test('a wrong symbol from the model never shows under the asked name', async () => {
+  const answer = { found: true, symbol: '7267.T', english: 'Toyota Motor', name: '도요타' };
+  const wrong = { '7267.T': ['7267.T', 'Honda Motor Co., Ltd.'] };
+  const fixed = await lookup({ text: '도요타' }, 'k', server({ ...wrong, 'Toyota Motor': ['TM', 'Toyota Motor Corporation'] }, gemini(answer)).fetchImpl);
+  assert.deepEqual([fixed.symbol, fixed.quote.name], ['TM', '도요타']);
+  const other = await lookup({ text: '도요타' }, 'k', server({ ...wrong, 'Toyota Motor': ['8015.T', 'Tsusho'] }, gemini(answer)).fetchImpl);
+  assert.equal(other.quote.name, 'Tsusho');
 });
 
-test('reads Alpha Vantage quotes and tells its failures apart', () => {
-  const day = (close) => ({ '1. open': '1', '2. high': '3', '3. low': '1', '4. close': close });
-  const quote = parseAlpha({ 'Time Series (Daily)': { '2026-12-30': day('2'), '2026-12-31': day('3') } }, 'TSCO.LON', 0);
-  assert.deepEqual([quote.price, quote.previousClose, quote.date], [3, 2, '2026-12-31']);
-  assert.throws(() => parseAlpha({ Information: 'We have detected your API key as X and our rate limit is 25 requests per day' }, 'A.LON', 0), /한도/);
-  assert.throws(() => parseAlpha({ 'Error Message': 'the parameter apikey is invalid or missing' }, 'A.LON', 0), /키를 확인/);
-  assert.throws(() => parseAlpha({ 'Error Message': 'Invalid API call' }, 'A.LON', 0), /찾을 수 없/);
-});
-
-test('one market failing or missing a key never hides another, and keys never leak', async () => {
-  const { fetchImpl } = server({ [KR]: samsung });
-  const { quotes, errors } = await fetchQuotes(['AAPL', '005930', 'TSCO.LON'], { ...ALL, alpha: '' }, fetchImpl);
-  assert.equal(quotes['005930'].price, 110);
-  assert.match(errors.AAPL, /연결할 수 없/);
-  assert.match(errors['TSCO.LON'], /키가 필요/);
-  assert.ok(!JSON.stringify(errors).includes('secret'));
-});
-
-test('a spoken question finds the Korean stock by name, price from market data', async () => {
-  const { fetchImpl, calls } = server({
-    [GEMINI]: gemini({ found: true, market: 'KR', symbol: '999999', name: '삼성전자' }), [KR]: samsung,
-  });
-  const result = await lookup({ wavBase64: 'UklGRg==' }, ALL, fetchImpl);
-  assert.deepEqual([result.symbol, result.quote.price], ['005930', 110]);
-  assert.equal(calls[1].query.itmsNm, '삼성전자');
-  const body = JSON.parse(calls[0].init.body);
-  assert.deepEqual(body.contents[0].parts, [{ inlineData: { mimeType: 'audio/wav', data: 'UklGRg==' } }]);
-  assert.equal(calls[0].init.headers['x-goog-api-key'], 'g-secret');
-});
-
-test('typed codes and exact Korean names skip the model; names that look like tickers reach it', async () => {
-  const direct = server({ [TWELVE]: series(110, 100), [KR]: samsung });
-  await lookup({ text: 'aapl' }, ALL, direct.fetchImpl);
-  await lookup({ text: '삼성전자' }, ALL, direct.fetchImpl);
-  assert.deepEqual(direct.calls.map(({ host }) => host), [TWELVE, KR]);
-
-  const named = server({
-    [TWELVE]: (url) => ({ body: url.searchParams.get('symbol') === 'AAPL' ? series(110, 100) : { code: 404, status: 'error' } }),
-    [GEMINI]: gemini({ found: true, market: 'US', symbol: 'AAPL', name: 'Apple' }),
-  });
-  const result = await lookup({ text: 'apple' }, ALL, named.fetchImpl);
-  assert.deepEqual([result.symbol, result.quote.name], ['AAPL', 'Apple']);
+test('tickers and English names need no key; Korean does', async () => {
+  const { calls, fetchImpl } = server({ toyota: ['TM', 'Toyota Motor Corporation'] });
+  assert.equal((await lookup({ text: 'toyota' }, '', fetchImpl)).symbol, 'TM');
+  assert.deepEqual(calls, ['toyota']);
+  await assert.rejects(lookup({ text: '도요타' }, '', fetchImpl), /Gemini 키가 필요/);
+  await assert.rejects(lookup({ text: 'zzzz' }, '', fetchImpl), /찾을 수 없/);
 });
 
 test('unclear questions and Gemini failures give clear errors', async () => {
-  const ask = (reply, keys = ALL) => lookup({ text: '오늘 날씨 어때?' }, keys, server({ [GEMINI]: reply }).fetchImpl);
+  const ask = (reply) => lookup({ text: '오늘 날씨 어때?' }, 'k', server({}, reply).fetchImpl);
   await assert.rejects(ask(gemini({ found: false })), /알아듣지 못/);
-  await assert.rejects(ask({ candidates: [] }), /이해하지 못/);
-  await assert.rejects(ask(() => ({ status: 429, body: {} })), /한도/);
-  await assert.rejects(ask(() => ({ status: 400, body: { error: { details: [{ reason: 'API_KEY_INVALID' }] } } })), /Gemini 키/);
-  await assert.rejects(ask({}, { ...ALL, gemini: '' }), (error) => error instanceof MarketError && /Gemini 키가 필요/.test(error.message));
+  await assert.rejects(ask(json({ candidates: [] })), /이해하지 못/);
+  await assert.rejects(ask(json({}, 429)), /한도/);
+  await assert.rejects(ask(json({ error: { details: [{ reason: 'API_KEY_INVALID' }] } }, 400)), /Gemini 키/);
 });
 
-test('describes direction and percentage', () => {
-  assert.deepEqual(describeChange({ price: 110, previousClose: 100 }), { direction: 1, arrow: '▲', amount: '+10.00', percent: '+10.00%' });
-  assert.equal(describeChange({ price: 182.1, previousClose: 182.4676 }).amount, '-0.37');
-  assert.equal(describeChange({ price: 95, previousClose: 100 }).percent, '-5.00%');
-  assert.equal(describeChange({ price: 100, previousClose: 100 }).percent, '0.00%');
-  assert.equal(describeChange({ price: 5230, previousClose: 5200, currency: 'KRW' }).amount, '+30');
-  assert.equal(formatPrice(5230, { price: 5230, currency: 'KRW' }), '5,230');
-});
-
-test('US market hours follow New York time across daylight saving', () => {
-  assert.equal(isUsMarketOpen(new Date('2026-07-01T13:30:00Z')), true); // 09:30 EDT
-  assert.equal(isUsMarketOpen(new Date('2026-12-01T13:30:00Z')), false); // 08:30 EST
-  assert.equal(isUsMarketOpen(new Date('2026-12-01T21:03:00Z')), false); // 16:03 EST
-  assert.equal(isUsMarketOpen(new Date('2026-12-01T21:03:00Z'), 5), true);
-  assert.equal(isUsMarketOpen(new Date('2026-12-05T16:00:00Z')), false); // Saturday
-  const holiday = new Date('2027-01-01T16:00:00Z');
-  assert.equal(isTradingNow(holiday, [{ date: '2026-12-31' }]), false);
-  assert.equal(isTradingNow(new Date('2026-12-31T16:00:00Z'), [{ date: '2026-12-31' }]), true);
-});
-
-test('packs GRAY_4', () => {
+test('formats prices, changes and GRAY_4 pixels', () => {
+  const change = (price, previousClose, currency) => { const { arrow, amount, percent } = describeChange({ price, previousClose, currency }); return [arrow, amount, percent]; };
+  assert.deepEqual(change(95, 100, 'USD'), ['▼', '-5.00', '-5.00%']);
+  assert.deepEqual(change(5230, 5200, 'KRW'), ['▲', '+30', '+0.58%']);
+  assert.deepEqual(change(100, 100, 'USD'), ['–', '0.00', '0.00%']);
+  assert.equal(formatPrice(3627, { price: 3627, currency: 'JPY' }), '3,627');
   assert.deepEqual([...packGray4(Uint8ClampedArray.of(255, 255, 255, 255, 0, 0, 0, 255))], [0xf0]);
 });
