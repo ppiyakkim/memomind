@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { lz4CompressBlock } from '../../examples/tfl-nav/hud.js';
-import { parseRoads, project, routeAhead } from '../../examples/tfl-nav/map.js';
+import { holdBefore, nearest, parseRoads, project, routeAhead, slice, smooth } from '../../examples/tfl-nav/map.js';
 import {
   buildCards, describe, distance, inLondon, parseChoices, parseRoutes, pathText, pickArrivals, placeFromCommand,
   serves, track,
@@ -191,8 +191,7 @@ test('roads are read from a vector tile and other layers are ignored', () => {
   const layer = (name) => bytes(3, [...text(1, name), ...feature, ...text(3, 'class'), ...bytes(4, text(1, 'primary')), 40, 64]);
   const roads = parseRoads(Uint8Array.from([...layer('water'), ...layer('transportation')]), 8186, 5448);
   assert.equal(roads.length, 1);
-  assert.equal(roads[0].rank, 2);
-  assert.deepEqual(roads[0].points, [[(8186 + 10 / 64) / 16384, (5448 + 20 / 64) / 16384], [(8186 + 15 / 64) / 16384, (5448 + 16 / 64) / 16384]]);
+  assert.deepEqual(roads[0], [[(8186 + 10 / 64) / 16384, (5448 + 20 / 64) / 16384], [(8186 + 15 / 64) / 16384, (5448 + 16 / 64) / 16384]]);
 });
 
 test('with a path, distance follows the street and a turn missed between fixes still advances', () => {
@@ -218,4 +217,21 @@ test('boarding a bus moves on to the ride, and leaving the route is reported at 
   const turns = [{ kind: 'walk', turn: 'LEFT', leg: 0, meters: 500, lat: 51.505, lon: -0.12 }, { kind: 'walk', turn: 'ARRIVE', leg: 0, lat: 51.51, lon: -0.12 }];
   const lost = track(track({ index: 0 }, turns, fix(51.505, -0.12), path), turns, fix(51.505, -0.125), path);
   assert.deepEqual([lost.index, lost.offRoute], [0, true]);
+});
+
+test('the 3D view cuts the route just after the turn', () => {
+  const corner = [[0, 0], [0, 50], [40, 50]];
+  assert.deepEqual(slice(corner, 0, 78), [[0, 0], [0, 50], [28, 50]]);
+  assert.deepEqual(slice(corner, 10, 30), [[0, 10], [0, 30]]);
+  assert.deepEqual(slice(corner, 500, 600), []);
+  assert.deepEqual(smooth([[0, 0], [2, 20], [0, 50], [20, 51], [40, 50]], 4), corner, 'kinks go, the corner stays');
+});
+
+test('the view waits before a turn instead of swinging round early', () => {
+  const path = [[51.5, -0.12], [51.5015, -0.12], [51.5015, -0.118]].map(project);
+  const onTurn = holdBefore(path, path[1], path[1], 8);
+  assert.ok(Math.abs(nearest(path, path[1]).at - nearest(path, onTurn).at - 8) < 0.1);
+  assert.ok(routeAhead(path, onTurn, 8).up[1] < -0.999, 'still facing up the first street');
+  assert.equal(holdBefore(path, path[0], path[1], 8), path[0]);
+  assert.equal(holdBefore(path, path[0], path[0], 8), path[0]);
 });

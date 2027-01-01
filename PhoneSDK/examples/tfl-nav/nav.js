@@ -141,7 +141,7 @@ export function track(progress, cards, fix, path) {
     next.offRoute = me ? !onRoute : gap > card.meters + 120 + fix.accuracy;
     // Already past the turn, even if no fix landed on the corner itself.
     let index = progress.index;
-    while (onRoute && cards[index].turn !== 'ARRIVE' && ahead(cards[index]) < -Math.max(RULES.walk.leave, fix.accuracy / 2)) index += 1;
+    while (onRoute && cards[index].turn !== 'ARRIVE' && ahead(cards[index]) < -Math.max(5, fix.accuracy / 2)) index += 1;
     if (index !== progress.index) return go(index);
     if (next.offRoute) return next;
   }

@@ -1,6 +1,6 @@
 # London Nav for MemoMind
 
-London door-to-door navigation on the glasses: a route-up street map for walking, buses and trams,
+London door-to-door navigation on the glasses: a 3D view of the next turn for walking, buses and trams,
 live arrivals on your platform, and where to get off. Runs on the existing **GM Web Bridge** GMP (`com.gm.example.web-bridge`).
 
 1. Enter a destination (station, postcode, address or place). A sentence also works, including
@@ -17,16 +17,16 @@ The "Get off soon" warning underground is a timetable estimate, not a position.
 | File | Purpose |
 | --- | --- |
 | `nav.js` | Steps, GPS progress, arrivals filter, wording. Tune the GPS distances in `RULES` |
-| `map.js` | Street tiles, position along the route, map drawing |
+| `map.js` | Street tiles, position along the route, 3D view. Camera constants are at the top |
 | `hud.js` | Glasses drawing and LZ4 |
-| `plugin.js` | Phone UI, TfL requests, Bridge. Map zoom is `scale` in `mapView()` |
+| `plugin.js` | Phone UI, TfL requests, Bridge. `zoom` in `mapView()` widens the view for buses |
 
 From `PhoneSDK`:
 
 ```sh
 node --test tools/test/tfl-nav.test.mjs
 node tools/run-browser-studio.mjs --plugin examples/tfl-nav
-node tools/build-mmpkg.mjs examples/tfl-nav dist/tfl-nav-0.2.0.mmpkg
+node tools/build-mmpkg.mjs examples/tfl-nav dist/tfl-nav-0.3.0.mmpkg
 ```
 
 The simulators report a fixed position in Shanghai, so type a London starting point there.

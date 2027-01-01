@@ -318,7 +318,7 @@ function mapView() {
   const { cards, paths, progress } = trip;
   const card = cards[progress.index];
   const path = paths?.[card.leg];
-  if (!path || card.kind === 'board') return null;
+  if (!path || card.kind === 'board' || progress.offRoute) return null;
   // Browsing ahead, or no GPS: show the street where this step begins instead.
   const live = Boolean(lastFix) && progress.gap < 1000 + (card.meters ?? 5000);
   const before = cards[progress.index - 1];
@@ -328,12 +328,11 @@ function mapView() {
     if (mapPlace && distance(mapPlace, place) < MAP_STEP_METRES) place = mapPlace;
     mapPlace = place;
   }
-  const gap = live ? progress.gap : card.meters ?? 1000;
-  const scale = card.kind === 'ride' ? 3 : gap < 120 ? 0.9 : gap < 250 ? 1.6 : 2.5;
+  const zoom = card.kind === 'ride' ? 4 : 1;
   const here = project([place.lat, place.lon]);
   return {
-    here, live, scale, target: project([card.lat, card.lon]), path: path.map(project),
-    roads: roadsNear(here, 320 * scale, render),
+    here, live, zoom, target: project([card.lat, card.lon]), path: path.map(project),
+    roads: roadsNear(here, 200 * zoom, render),
   };
 }
 
