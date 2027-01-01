@@ -6,6 +6,7 @@ const TILES = 2 ** ZOOM;
 const WORLD_METRES = 40075016.7;
 const AHEAD_METRES = 40;
 const MAX_CACHED = 16;
+const TILE_TIMEOUT_MS = 15000; // a request that hangs in a tunnel must not block the next try
 const STREETS = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor']);
 // Camera, in metres on foot. mapView() multiplies these by `zoom` for buses. Tune on real glasses.
 const CAMERA_HEIGHT = 45;
@@ -143,13 +144,13 @@ const cache = new Map();
 let template = null;
 
 async function loadTile(x, y) {
-  template ??= fetch('https://tiles.openfreemap.org/planet').then(async (response) => {
+  template ??= fetch('https://tiles.openfreemap.org/planet', { signal: AbortSignal.timeout(TILE_TIMEOUT_MS) }).then(async (response) => {
     if (!response.ok) throw new Error(`Map HTTP ${response.status}`);
     return (await response.json()).tiles[0];
   });
   const url = (await template).replace('{z}', ZOOM).replace('{x}', x).replace('{y}', y);
   if (!url.startsWith('https://tiles.openfreemap.org/')) throw new Error('Unexpected map host');
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(TILE_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`Map HTTP ${response.status}`);
   return parseRoads(new Uint8Array(await response.arrayBuffer()), x, y);
 }
@@ -287,7 +288,10 @@ export function drawMap(ctx, box, { here, target, path, roads, zoom, live }) {
   ctx.rect(box.x, box.y, box.width, box.height);
   ctx.clip();
 
-  const ahead = smooth([point, ...path.slice(index + 1)].map(ground), 4 * zoom);
+  let ahead = smooth([point, ...path.slice(index + 1)].map(ground), 4 * zoom);
+  // Paths inside stations double back. Stop where the route passes behind us, or it fills the view.
+  const behind = ahead.findIndex(([, y]) => y < -2 * zoom);
+  if (behind > 0) ahead = ahead.slice(0, Math.max(2, behind));
   const turnSoon = turnAt < VIEW_METRES * zoom;
   const route = slice(ahead, 0, turnSoon ? Math.max(turnAt, 0) + AFTER_TURN * zoom : VIEW_METRES * zoom);
   const context = [...slice(path.map(ground), at - 20 * zoom, at), ...route];

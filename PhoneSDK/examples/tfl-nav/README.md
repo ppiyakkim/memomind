@@ -12,7 +12,11 @@ live arrivals on your platform, and where to get off. Runs on the existing **GM 
 No API key is needed. Routes and arrivals come from TfL, streets from OpenFreeMap; if the map
 cannot load, the route line is still drawn. Keep both credits in `index.html`. Only trains whose
 route visits your stop are shown; see `serves()` in `nav.js`.
-The "Get off soon" warning underground is a timetable estimate, not a position.
+
+On trains the glasses show a diagram of the stops left. There is no GPS or reliable internet
+underground, so it moves by the timetable and a delayed train will be behind it: check the
+station signs. Times for later trains and streets for later walks are fetched at the start;
+old times are marked with `~` and their age.
 
 | File | Purpose |
 | --- | --- |
@@ -26,11 +30,12 @@ From `PhoneSDK`:
 ```sh
 node --test tools/test/tfl-nav.test.mjs
 node tools/run-browser-studio.mjs --plugin examples/tfl-nav
-node tools/build-mmpkg.mjs examples/tfl-nav dist/tfl-nav-0.3.0.mmpkg
+node tools/build-mmpkg.mjs examples/tfl-nav dist/tfl-nav-0.4.0.mmpkg
 ```
 
 The simulators report a fixed position in Shanghai, so type a London starting point there.
 
 "Hey Memo" cannot open or command this plugin: the public SDK has no wake-word or assistant API.
 Unofficial app. TfL does not allow its branding in third-party apps, so keep its name and roundel
-out of the app's name and icon.
+out of the app's name and icon. The Tube map design needs its own TfL licence; the line diagram here
+is a plain list of stops and must not be restyled to look like it.

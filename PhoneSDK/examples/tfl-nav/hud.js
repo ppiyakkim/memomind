@@ -71,10 +71,56 @@ function wrapText(ctx, text, x, y, width, size, weight = 400) {
   if (words.length) fitText(ctx, words.join(' '), x, y + size * 1.2, width, size, size * 0.7, weight);
 }
 
-function drawMapCard(ctx, view, map) {
+/** The rest of the ride as a line diagram, top to bottom like the strip above the train doors. */
+function drawDiagram(ctx, { x, height }, rows) {
+  const line = x + 30;
+  const top = 30;
+  const pitch = Math.min(76, (height - 2 * top) / (rows.length - 1));
+  const y = (index) => top + index * pitch;
+  rows.forEach((row, index) => {
+    if (!index) return;
+    ctx.fillStyle = '#fff';
+    if (!row.more && !rows[index - 1].more) { ctx.fillRect(line - 4, y(index - 1), 8, pitch); return; }
+    for (let dot = y(index - 1) + 6; dot < y(index) - 2; dot += 12) ctx.fillRect(line - 4, dot, 8, 6);
+  });
+  rows.forEach((row, index) => {
+    const last = index === rows.length - 1;
+    if (!row.more) {
+      ctx.beginPath();
+      ctx.arc(line, y(index), last ? 13 : 9, 0, Math.PI * 2);
+      ctx.fillStyle = row.passed ? '#777' : '#000';
+      ctx.fill();
+      ctx.lineWidth = last ? 6 : 4;
+      ctx.strokeStyle = row.passed ? '#777' : '#fff';
+      ctx.stroke();
+    }
+    ctx.fillStyle = row.passed || row.more ? '#aaa' : '#fff';
+    const text = row.more ? `${row.more} more stop${row.more === 1 ? '' : 's'}` : row.name;
+    fitText(ctx, text, line + 30, y(index) + 9, WIDTH - line - 34, row.more ? 21 : 27, 18, last ? 700 : 400);
+  });
+  // The train, between the stop it left and the next one.
+  const train = (y(0) + y(1)) / 2;
+  ctx.beginPath();
+  ctx.moveTo(line - 17, train - 10);
+  ctx.lineTo(line + 17, train - 10);
+  ctx.lineTo(line, train + 13);
+  ctx.closePath();
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+}
+
+function drawSplitCard(ctx, view, map) {
   const width = MAP.x - 20;
   if (view.icon === 'ALIGHT') {
-    fitText(ctx, view.head, 4, 36, width, 26, 18, 600);
+    if (view.alert) {
+      ctx.fillRect(0, 8, width + 6, 38);
+      ctx.fillStyle = '#000';
+    }
+    fitText(ctx, view.head, 6, 36, width - 6, 26, 18, 600);
+    ctx.fillStyle = '#fff';
     wrapText(ctx, view.big, 4, 78, width, 34, 700);
     ctx.fillStyle = '#ddd';
     wrapText(ctx, view.sub, 4, 166, width, 21);
@@ -88,7 +134,7 @@ function drawMapCard(ctx, view, map) {
   ctx.fillStyle = '#ccc';
   fitText(ctx, view.foot, 4, 236, width, 21, 15);
   fitText(ctx, view.eta, 4, 262, width, 21, 15);
-  drawMap(ctx, MAP, map);
+  if (map) drawMap(ctx, MAP, map); else drawDiagram(ctx, MAP, view.diagram);
 }
 
 export function drawHud(ctx, view, map) {
@@ -98,7 +144,7 @@ export function drawHud(ctx, view, map) {
   ctx.strokeStyle = '#fff';
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
-  if (map) { drawMapCard(ctx, view, map); return; }
+  if (map || view.diagram) { drawSplitCard(ctx, view, map); return; }
   drawIcon(ctx, view.icon);
   const width = WIDTH - LEFT - 8;
   fitText(ctx, view.head, LEFT, 48, width - (view.alert ? 40 : 0), 30, 20, 600);

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { lz4CompressBlock } from '../../examples/tfl-nav/hud.js';
 import { holdBefore, nearest, parseRoads, project, routeAhead, slice, smooth } from '../../examples/tfl-nav/map.js';
 import {
-  buildCards, describe, distance, inLondon, parseChoices, parseRoutes, pathText, pickArrivals, placeFromCommand,
+  buildCards, describe, diagramRows, distance, inLondon, parseChoices, parseRoutes, pathText, pickArrivals, placeFromCommand,
   serves, track,
 } from '../../examples/tfl-nav/nav.js';
 
@@ -30,7 +30,7 @@ const journey = {
       mode: { id: 'tube', name: 'tube' }, duration: 6, departureTime: '2027-01-01T16:12:00',
       departurePoint: waterloo, arrivalPoint: oxford,
       routeOptions: [{ name: 'Bakerloo', directions: ['Harrow & Wealdstone Underground Station'], lineIdentifier: { id: 'bakerloo' } }],
-      path: { stopPoints: [{}, {}, {}, {}] }, disruptions: [],
+      path: { stopPoints: ['Embankment', 'Charing Cross', 'Piccadilly Circus', 'Oxford Circus'].map((name) => ({ name: `${name} Underground Station` })) }, disruptions: [],
     },
   ],
 };
@@ -234,4 +234,33 @@ test('the view waits before a turn instead of swinging round early', () => {
   assert.ok(routeAhead(path, onTurn, 8).up[1] < -0.999, 'still facing up the first street');
   assert.equal(holdBefore(path, path[0], path[1], 8), path[0]);
   assert.equal(holdBefore(path, path[0], path[0], 8), path[0]);
+});
+
+test('the line diagram follows the ride by time alone', () => {
+  const view = (minutes, gap) => describe({ cards, progress: { index: 4, enteredAt: 0, gap }, now: minutes * 60000 });
+  assert.deepEqual(view(0).diagram.map((row) => row.name), ['Waterloo', 'Embankment', 'Charing Cross', 'Piccadilly Circus', 'Oxford Circus']);
+  assert.match(view(0).sub, /^4 stops/);
+  assert.deepEqual(view(3.2).diagram.map((row) => row.name), ['Charing Cross', 'Piccadilly Circus', 'Oxford Circus']);
+  assert.match(view(60).sub, /^1 stop ·/, 'never claims to have arrived');
+  assert.match(view(0, 300).sub, /^1 stop ·/, 'GPS near the stop wins');
+  assert.deepEqual(diagramRows([...'ABCDEFGHI'], 1).map((row) => row.name ?? row.more), ['B', 'C', 'D', 3, 'H', 'I']);
+});
+
+test('without signal, old times say so and a missed timetable is not shown', () => {
+  const now = Date.parse('2027-01-01T16:10:00Z');
+  const arrivals = [{ at: now + 130000, platform: 'Northbound, Platform 4', line: 'Bakerloo' }];
+  const view = (extra) => describe({ cards, progress: { index: 3 }, now, arrivals, arrivalsAt: now, ...extra });
+  assert.equal(view({}).big, '2 min');
+  assert.deepEqual([view({ arrivalsAt: now - 300000 }).big, view({ arrivalsAt: now - 300000 }).sub], ['~2 min', 'Northbound, Platform 4 · 5 min old']);
+  const gone = view({ now: now + 600000, arrivalsAt: now });
+  assert.deepEqual([gone.big, gone.sub], ['Next train', 'Northbound, Platform 4 · check signs']);
+});
+
+test('a hub without a station ID still gets live times', () => {
+  const ride = structuredClone(journey.legs[1]);
+  ride.departurePoint = { individualStopId: '9100LIVSTLL0', commonName: 'Liverpool Street Station', lat: 51.518, lon: -0.081 };
+  const [board] = buildCards({ legs: [ride] });
+  assert.equal(board.stopId, '910GLIVSTLL');
+  const [train1] = pickArrivals([train('BNK', 'Bank', { platformName: 'B' })], { mode: 'tube', lineIds: ['northern'], stopId: 'CTN', alightId: 'BNK' }, northern);
+  assert.equal(train1.platform, 'Platform B');
 });

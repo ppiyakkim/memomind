@@ -18,11 +18,12 @@ const MAX_ACCURACY = 65;
 const LOOKAHEAD = 3;
 const GET_OFF_METERS = 500;
 const OFF_ROUTE_METERS = 50;
+const STALE_MS = 90000;
 
 export const clock = (localIso) => String(localIso ?? '').slice(11, 16);
 
 export const shortName = (name) => String(name ?? '')
-  .replace(/\s+(Underground|Rail|DLR|Tram)\s+(Station|Stop)$/i, '').trim();
+  .replace(/\s+(Underground|Rail|DLR|Tram)\s+(Station|Stop)$|-Underground$/i, '').trim();
 
 export function distance(a, b) {
   const rad = Math.PI / 180;
@@ -68,6 +69,10 @@ function walkCards(leg) {
   return cards;
 }
 
+/** TfL omits the station ID at some hubs (Liverpool Street) but names a platform: 9100LIVSTLL0 -> 910GLIVSTLL. */
+const stationId = (point) => point.naptanId
+  ?? /^9[14]00\w+\d$/.exec(point.individualStopId ?? '')?.[0].replace(/^(9[14]0)0(\w+)\d$/, '$1G$2');
+
 function rideCards(leg) {
   const from = leg.departurePoint;
   const to = leg.arrivalPoint;
@@ -79,12 +84,14 @@ function rideCards(leg) {
   return [{
     ...shared, kind: 'board', stop: shortName(from.commonName), letter: from.stopLetter || '',
     // Buses arrive at one pole (individualStopId); trains are predicted per station.
-    stopId: shared.mode === 'bus' ? from.individualStopId : from.naptanId,
-    alightId: to.naptanId, towards: shortName(routes[0]?.directions?.[0]), departs: clock(leg.departureTime),
+    stopId: shared.mode === 'bus' ? from.individualStopId : stationId(from),
+    alightId: stationId(to), towards: shortName(routes[0]?.directions?.[0]), departs: clock(leg.departureTime),
     alerts: [...new Set((leg.disruptions ?? []).map((item) => item.description).filter(Boolean))],
     lat: from.lat, lon: from.lon,
   }, {
-    ...shared, kind: 'ride', stop: shortName(to.commonName), stops: leg.path?.stopPoints?.length ?? 0,
+    ...shared, kind: 'ride', stop: shortName(to.commonName),
+    names: [from.commonName, ...(leg.path?.stopPoints ?? []).map((stop) => stop.name)]
+      .map((name) => shortName(name).replace(/\s*\(.*\)$/, '')),
     minutes: leg.duration, lat: to.lat, lon: to.lon,
   }];
 }
@@ -190,7 +197,7 @@ export function pickArrivals(predictions, card, routes) {
     .map((item) => ({
       at: Date.parse(item.expectedArrival),
       line: item.lineName,
-      platform: (item.platformName ?? '').replace(' - ', ', '),
+      platform: (item.platformName ?? '').replace(' - ', ', ').replace(/^\w{1,2}$/, 'Platform $&'),
       towards: shortName(item.destinationName || item.towards),
       key: item.vehicleId || item.id,
     }))
@@ -202,8 +209,43 @@ const due = (at, now) => Math.floor((at - now) / 60000);
 const upcoming = (arrivals, now) => (arrivals ?? []).filter((item) => item.at > now - 15000);
 const waitText = (minutes) => (minutes < 1 ? 'Due' : `${minutes} min`);
 
-/** One description drives both the glasses HUD and the phone screen. */
-export function describe({ cards, progress, arrivals, arrive, now }) {
+const londonMinutes = (now) => {
+  const [hours, minutes] = new Date(now).toLocaleTimeString('en-GB', { timeZone: 'Europe/London' }).split(':');
+  return hours * 60 + Number(minutes);
+};
+/** Has an "HH:MM" London time gone by? Works across midnight. */
+const passed = (time, now) => {
+  const [hours, minutes] = time.split(':').map(Number);
+  const late = (londonMinutes(now) - hours * 60 - minutes + 1440) % 1440;
+  return late > 0 && late < 720;
+};
+
+/** The platform, if every train seen for this stop used the same one. Still true without signal. */
+const knownPlatform = (arrivals) => {
+  const platforms = new Set((arrivals ?? []).map((item) => item.platform));
+  return platforms.size === 1 ? [...platforms][0] : '';
+};
+
+/**
+ * Index of the last stop passed. Needs neither signal nor GPS.
+ * ponytail: assumes evenly spaced stops and a train that runs to time; a held train shows too far along.
+ */
+function stopsPassed(card, progress, now) {
+  const last = card.names.length - 1;
+  if (progress.gap < GET_OFF_METERS) return last - 1;
+  const share = (now - (progress.enteredAt ?? now)) / (card.minutes * 60000 || 1);
+  return Math.max(0, Math.min(last - 1, Math.floor(share * last)));
+}
+
+/** Rows of the line diagram: what was passed, what is next, and always the last two stops. */
+export function diagramRows(names, at) {
+  const rows = names.slice(at).map((name, index) => ({ name, passed: index === 0 }));
+  if (rows.length <= 6) return rows;
+  return [...rows.slice(0, 3), { more: rows.length - 5 }, ...rows.slice(-2)];
+}
+
+/** One description drives both the glasses HUD and the phone screen. `arrivalsAt`: when they were fetched. */
+export function describe({ cards, progress, arrivals, arrivalsAt, arrive, now }) {
   const card = cards[progress.index];
   const board = nextBoard(cards, progress.index + (card.kind === 'board' ? 1 : 0));
   const live = upcoming(arrivals, now);
@@ -212,7 +254,9 @@ export function describe({ cards, progress, arrivals, arrive, now }) {
   if (board) {
     foot = `Then ${board.line}${board.letter ? `, stop ${board.letter}` : ''}`;
     // Arrivals are only ever loaded for the nearest board card.
-    if (card.kind !== 'board' && live.length) foot += ` · ${waitText(due(live[0].at, now))}`;
+    const platform = /Platform \S+/.exec(knownPlatform(arrivals))?.[0];
+    if (card.kind === 'ride') foot = platform ? `${board.line}, ${platform}` : foot;
+    else if (card.kind === 'walk' && live.length) foot += ` · ${waitText(due(live[0].at, now))}`;
   }
 
   if (card.kind === 'walk') {
@@ -227,8 +271,20 @@ export function describe({ cards, progress, arrivals, arrive, now }) {
     const head = `${card.line}${card.towards ? ` to ${card.towards}` : ''}`;
     const alert = card.alerts.length > 0;
     const place = card.letter ? `Stop ${card.letter}` : card.stop;
+    const platform = card.letter ? place : knownPlatform(arrivals) || place;
+    if (!live.length && passed(card.departs, now)) {
+      // No signal for a while: the planned train has gone, so do not show its time as if it were news.
+      return { icon: 'BOARD', head, big: card.mode === 'bus' ? 'Next bus' : 'Next train', sub: `${platform} · check signs`, foot, eta, alert };
+    }
     if (!live.length) {
-      return { icon: 'BOARD', head, big: card.departs, sub: `Scheduled · ${place}`, foot, eta, alert };
+      return { icon: 'BOARD', head, big: card.departs, sub: `Scheduled · ${platform}`, foot, eta, alert };
+    }
+    const age = now - (arrivalsAt ?? now);
+    if (age > STALE_MS) {
+      return {
+        icon: 'BOARD', head, big: `~${waitText(due(live[0].at, now))}`,
+        sub: `${card.letter ? place : live[0].platform || place} · ${Math.round(age / 60000)} min old`, foot, eta, alert,
+      };
     }
     const later = live.slice(1, 3).map((item) => Math.max(0, due(item.at, now)));
     return {
@@ -241,12 +297,14 @@ export function describe({ cards, progress, arrivals, arrive, now }) {
   if (card.kind === 'ride') {
     const left = Math.ceil(card.minutes - (now - (progress.enteredAt ?? now)) / 60000);
     const soon = left <= 2 || (progress.gap ?? Infinity) < GET_OFF_METERS;
-    const stops = card.stops ? `${card.stops} stop${card.stops === 1 ? '' : 's'}` : '';
+    const known = card.names?.length > 1;
+    const at = known ? stopsPassed(card, progress, now) : 0;
+    const stops = known ? card.names.length - 1 - at : 0;
     return {
       icon: 'ALIGHT', head: soon ? 'Get off soon' : 'Get off at', big: card.stop,
       // Underground there is no GPS, so this is a timetable estimate and says so.
-      sub: [stops, left > 0 ? `about ${left} min left` : 'check station signs'].filter(Boolean).join(' · '),
-      foot, eta, alert: soon,
+      sub: [stops ? `${stops} stop${stops === 1 ? '' : 's'}` : '', left > 0 ? `about ${left} min left` : 'check station signs'].filter(Boolean).join(' · '),
+      foot, eta, alert: soon, diagram: known ? diagramRows(card.names, at) : null,
     };
   }
   return { icon: 'ARRIVE', head: 'You have arrived', big: card.stop, sub: '', foot: '', eta: '', alert: false };

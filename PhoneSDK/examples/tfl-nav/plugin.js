@@ -9,6 +9,10 @@ import { HEIGHT, WIDTH, drawHud, lz4CompressBlock, toBase64, toGray4 } from './h
 const API = 'https://api.tfl.gov.uk';
 const TICK_MS = 5000;
 const ARRIVALS_MS = 30000;
+const LATER_ARRIVALS_MS = 120000;
+const RETRY_MS = 10000;
+const WATCH_RETRY_MS = 30000;
+const FIX_MAX_AGE_MS = 120000;
 const MAP_STEP_METRES = 4;
 const RESUME_MS = 3 * 60 * 60 * 1000;
 const LINE_COLOURS = {
@@ -35,7 +39,8 @@ let trip = null; // { cards, paths, progress, arrive, to }
 let mapPlace = null; // last position drawn, so GPS jitter does not resend the map every second
 let lastFix = null;
 let watchId = null;
-let live = { key: '', items: [], fetchedAt: 0, loading: false };
+let watchRetryAt = 0; // 0: watching, or not allowed to
+const boards = new Map(); // live times per boarding stop
 const routeCache = new Map();
 
 function el(tag, props = {}, ...children) {
@@ -57,11 +62,11 @@ function paintLine(node, mode, lineId) {
 
 // --- TfL -------------------------------------------------------------------------------
 
-async function tfl(path, signal) {
+async function tfl(path, signal, timeoutMs = 30000) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal?.addEventListener('abort', abort);
-  const timer = setTimeout(abort, 30000);
+  const timer = setTimeout(abort, timeoutMs);
   try {
     const response = await fetch(API + path, { signal: controller.signal });
     // 300 is the Journey Planner asking "which one did you mean?", not a failure.
@@ -84,36 +89,46 @@ async function tfl(path, signal) {
 
 async function routesFor(line) {
   if (!routeCache.has(line)) {
-    const { body } = await tfl(`/Line/${encodeURIComponent(line)}/Route/Sequence/all?excludeCrowding=true`);
+    const { body } = await tfl(`/Line/${encodeURIComponent(line)}/Route/Sequence/all?excludeCrowding=true`, null, RETRY_MS);
     routeCache.set(line, parseRoutes(line, body));
   }
   return routeCache.get(line);
 }
 
-async function refreshArrivals() {
-  const card = trip && nextBoard(trip.cards, trip.progress.index);
-  if (!hasLiveTimes(card)) { live = { key: '', items: [], fetchedAt: 0, loading: false }; return; }
-  const key = `${card.stopId}|${card.lineIds}|${card.alightId}`;
-  if (live.key !== key) live = { key, items: [], fetchedAt: 0, loading: false };
-  const slot = live;
-  if (slot.loading || Date.now() - slot.fetchedAt < ARRIVALS_MS) return;
+const boardKey = (card) => `${card.stopId}|${card.lineIds}|${card.alightId}`;
+
+/**
+ * Keep times for every train still to catch, not just the next one: the change may be at a
+ * platform with no signal. A failed try keeps what we have and is repeated soon, because a
+ * station's Wi-Fi may only last as long as the train stands there.
+ */
+function refreshArrivals() {
+  if (!trip) return;
+  trip.cards.slice(trip.progress.index).filter((card) => card.kind === 'board' && hasLiveTimes(card))
+    .forEach((card, index) => { void refreshBoard(card, index ? LATER_ARRIVALS_MS : ARRIVALS_MS); });
+}
+
+async function refreshBoard(card, every) {
+  const key = boardKey(card);
+  const slot = boards.get(key) ?? { items: [], fetchedAt: 0, triedAt: 0, loading: false };
+  boards.set(key, slot);
+  if (slot.loading || Date.now() - slot.fetchedAt < every || Date.now() - slot.triedAt < RETRY_MS) return;
   slot.loading = true;
   try {
     const lines = card.lineIds.map(encodeURIComponent).join(',');
     const [{ body }, ...routes] = await Promise.all([
-      tfl(`/Line/${lines}/Arrivals/${encodeURIComponent(card.stopId)}`),
+      tfl(`/Line/${lines}/Arrivals/${encodeURIComponent(card.stopId)}`, null, RETRY_MS),
       ...(card.mode === 'bus' ? [] : card.lineIds.map(routesFor)),
     ]);
     slot.items = pickArrivals(body, card, routes.flat());
+    slot.fetchedAt = Date.now();
   } catch (error) {
-    // Times are absolute, so an old list keeps counting down, but do not trust it for long.
-    if (Date.now() - slot.fetchedAt > 3 * 60000) slot.items = [];
     console.warn('Live arrivals unavailable', error.message);
   } finally {
     slot.loading = false;
-    slot.fetchedAt = Date.now();
+    slot.triedAt = Date.now();
   }
-  if (slot === live) render();
+  render();
 }
 
 // --- Planning --------------------------------------------------------------------------
@@ -136,6 +151,7 @@ async function currentPlace() {
   return { q: `${fix.latitude.toFixed(6)},${fix.longitude.toFixed(6)}`, label: 'Current location' };
 }
 
+/** Returns whether there is something to choose from in the results list. */
 async function search() {
   request?.abort();
   const mine = new AbortController();
@@ -150,7 +166,7 @@ async function search() {
     };
     const to = typed('to');
     const from = typed('from') ?? await currentPlace();
-    if (mine.signal.aborted) return;
+    if (mine.signal.aborted) return false;
     const path = `/Journey/JourneyResults/${pathText(from.q)}/to/${pathText(to.q)}`;
     // The default planner leaves out walking all the way. TfL answers 404 when it is too far.
     const onFoot = tfl(`${path}?mode=walking`, mine.signal).catch(() => null);
@@ -159,12 +175,13 @@ async function search() {
       if (walk?.body.journeys) return { status: 200, body: {} };
       throw error;
     });
-    if (status === 300) { showChoices(parseChoices(body)); return; }
+    if (status === 300) return showChoices(parseChoices(body));
     const walks = ((await onFoot)?.body.journeys ?? []).slice(0, 1);
-    if (mine.signal.aborted) return;
-    showJourneys([...body.journeys ?? [], ...walks], to);
+    if (mine.signal.aborted) return false;
+    return showJourneys([...body.journeys ?? [], ...walks], to);
   } catch (error) {
     if (!mine.signal.aborted) setStatus(error.message, true);
+    return false;
   } finally {
     if (request === mine) { request = null; $('go').disabled = false; }
   }
@@ -182,7 +199,7 @@ function listButton(onclick, ...children) {
 function showChoices({ field, options }) {
   if (!options.length) {
     setStatus(`No match for the ${field === 'from' ? 'starting point' : 'destination'}. Try a postcode or station name.`, true);
-    return;
+    return false;
   }
   setStatus('');
   $('results').replaceChildren(
@@ -192,11 +209,12 @@ function showChoices({ field, options }) {
       el('strong', { textContent: option.label }), el('span', { className: 'soft', textContent: option.area }),
     ))),
   );
+  return true;
 }
 
 function showJourneys(journeys, to) {
   const usable = journeys.filter((journey) => journey.legs?.length);
-  if (!usable.length) { setStatus('TfL found no route between those places.', true); return; }
+  if (!usable.length) { setStatus('TfL found no route between those places.', true); return false; }
   setStatus('');
   recents = [to, ...recents.filter((item) => item.q !== to.q)].slice(0, 5);
   save('recents', recents);
@@ -225,6 +243,7 @@ function showJourneys(journeys, to) {
       );
     })),
   );
+  return true;
 }
 
 function showPlan() {
@@ -258,8 +277,11 @@ function beginTrip(next) {
   glasses.reset();
   renderSteps();
   render();
-  void refreshArrivals();
+  refreshArrivals();
   void startWatch();
+  // Fetch the streets around every walk now: there may be no signal on the way out of a station.
+  trip.cards.filter((card) => card.kind === 'walk' && card.turn === 'ARRIVE')
+    .forEach(({ leg }) => trip.paths?.[leg]?.forEach((point) => roadsNear(project(point), 200, render)));
 }
 
 function goTo(index) {
@@ -270,46 +292,68 @@ function goTo(index) {
 function setProgress(progress) {
   const moved = progress.index !== trip.progress.index;
   trip.progress = progress;
-  if (moved) { saveTrip(); renderSteps(); void refreshArrivals(); }
+  if (moved) { setStatus(''); saveTrip(); renderSteps(); refreshArrivals(); }
   render();
 }
 
-function endTrip() {
+function leaveTrip() {
   trip = null;
+  boards.clear();
   save('trip', null);
   void stopWatch();
   void glasses.close();
+}
+
+function endTrip() {
+  request?.abort();
+  leaveTrip();
+  setStatus('');
   $('results').replaceChildren();
   setPlace('to', null);
   setPlace('from', null);
   showPlan();
 }
 
+/** A watch ends for good when no position arrives in time, as in a tunnel, so start it again later. */
+function watchFailed(error) {
+  watchId = null;
+  if (!trip) return;
+  const lost = ['TIMEOUT', 'POSITION_UNAVAILABLE'].includes(error.code);
+  watchRetryAt = lost ? Date.now() + WATCH_RETRY_MS : 0;
+  if (!lost) setStatus('No location, so steps will not advance by themselves. Use Next step.', true);
+}
+
 async function startWatch() {
+  watchRetryAt = 0;
   if (watchId || !can('location.watchPosition')) return;
   try {
     ({ watchId } = await gm.location.watchPosition({ timeoutMs: 60000 }));
     if (!trip) await stopWatch();
   } catch (error) {
-    if (trip && error.code !== 'BUSY') setStatus('No location, so steps will not advance by themselves. Use Next step.', true);
+    if (error.code !== 'BUSY') watchFailed(error);
   }
 }
 
 async function stopWatch() {
   const id = watchId;
   watchId = null;
+  watchRetryAt = 0;
   lastFix = null;
   mapPlace = null;
   if (id) await gm.location.clearWatch(id).catch(() => {});
 }
 
 async function replan() {
-  const { to } = trip;
-  const fix = lastFix;
-  endTrip();
+  // Keep the current directions until there is something to replace them with.
+  const old = trip;
+  const fix = lastFix && Date.now() - lastFix.timestamp < FIX_MAX_AGE_MS ? lastFix : null;
+  setPlace('from', null);
   if (fix) chosen.from = { q: `${fix.latitude.toFixed(6)},${fix.longitude.toFixed(6)}`, label: '' };
-  setPlace('to', to);
-  await search();
+  setPlace('to', old.to);
+  $('replan').disabled = true;
+  const found = await search();
+  $('replan').disabled = false;
+  if (found && trip === old) { leaveTrip(); showPlan(); }
   // Coordinates go stale as you walk; the next search should take a fresh fix.
   if (!$('from').value) chosen.from = null;
 }
@@ -338,7 +382,9 @@ function mapView() {
 
 function render() {
   if (!trip) return;
-  const view = describe({ ...trip, arrivals: live.items, now: Date.now() });
+  const board = nextBoard(trip.cards, trip.progress.index);
+  const live = board && boards.get(boardKey(board));
+  const view = describe({ ...trip, arrivals: live?.items, arrivalsAt: live?.fetchedAt, now: Date.now() });
   drawHud(hud, view, mapView());
   const spoken = `${view.head}, ${view.big}`;
   if ($('spoken').textContent !== spoken) $('spoken').textContent = spoken;
@@ -433,7 +479,8 @@ async function load(key) {
 function tick() {
   if (!trip) return;
   render();
-  void refreshArrivals();
+  refreshArrivals();
+  if (watchRetryAt && Date.now() > watchRetryAt) void startWatch();
 }
 
 $('search').addEventListener('submit', (event) => { event.preventDefault(); void search(); });
@@ -453,12 +500,9 @@ async function start() {
       lastFix = fix;
       setProgress(track(trip.progress, trip.cards, fix, trip.paths?.[trip.cards[trip.progress.index].leg]));
       // Position events keep arriving with the phone locked, when page timers may be throttled.
-      void refreshArrivals();
+      refreshArrivals();
     });
-    gm.location.onError(() => {
-      watchId = null;
-      if (trip) setStatus('Location lost. Use Next step, or Replan from here.', true);
-    });
+    gm.location.onError(({ error }) => watchFailed(error));
     gm.device.onButton(({ action }) => {
       if (!trip) return;
       if (action === 'single') goTo(trip.progress.index + 1);
