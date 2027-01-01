@@ -116,6 +116,26 @@ No sign-in. The phone must be able to reach `api.tfl.gov.uk` and `tiles.openfree
 
 - [ ] Developer name, legal entity and contact filled in, and identity verification done if the workspace asks for it
 - [ ] Section 4 passed on real glasses with the exact ZIP being uploaded
-- [ ] TfL's terms read by the developer: <https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service>
+- [ ] Free TfL open data account created with accurate details: <https://api-portal.tfl.gov.uk/signup>. The licence says it applies from the date of registration. Do not put a key in the app: everyone can read it there, and it would share one limit between all users
+- [ ] Current TfL terms compared with the table in section 6: <https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service>
 - [ ] MemoMind confirmed that the stock GM Web Bridge is accepted as the glasses component
 - [ ] MemoMind platform terms and data processing agreement read, and the agreement preview matches the app
+
+## 6. TfL data terms, checked against the app
+
+Checked 1 January 2027. TfL's own terms page refuses automated access, so this uses a full copy from October 2019
+(<https://www.kaggle.com/datasets/hmavrodiev/london-bike-sharing-dataset>) and TfL's current developer portal
+(<https://api-portal.tfl.gov.uk/products>). TfL can change the terms without notice.
+
+| Condition | In the app |
+| --- | --- |
+| Commercial use, and use inside your own app, is allowed | Free app |
+| Show "Powered by TfL Open Data" and the OS and Geomni notices | At the bottom of every page |
+| Follow the design and branding guidelines: no logos, roundel or TfL names in the app name | None used. Neutral line colors, plain list of stops |
+| Do not suggest official status or endorsement | "Unofficial app, not affiliated with or endorsed by TfL" |
+| At most 300 (2019 copy) or 500 (later sources) calls a minute per feed | See the next row |
+| Without a key, 50 requests a minute | Each phone calls TfL itself. 5 and 9 requests were counted in about the first 45 seconds of two journeys, search included |
+| Do not extract data from the Oyster, Congestion Charging and Santander Cycles websites | Not used |
+| Accurate details on registration | Done by the developer |
+
+Not known: whether TfL counts the 50 requests per phone or per internet address. Phones sharing one address could then reach it together. The app reports the limit and keeps the current directions.
