@@ -30,9 +30,7 @@ export async function buildDemo() {
       <p class="soft">A phone demo of directions made for smart glasses. The black screen shows what the glasses would show.</p>`);
   html = swap(html, '      <div id="results">', `      <button id="sample" type="button">Try London Eye to Tower of London</button>
       <div id="results">`);
-  return swap(html, '    </footer>', `      Your start and destination go to TfL to plan the route, and the map server sees which area you load.
-      Recent places and your current journey are kept only in this browser.
-    </footer>`);
+  return html;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

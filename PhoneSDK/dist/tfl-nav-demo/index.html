@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-W7SyTxcazjmtCmxJBj0k6MMUWla6+OiBTZTmcLQxvAM='; style-src 'sha256-c/kOXeCUdPvLlXy1wglUhL5SG2NFaubQrln2iNCiOuQ='; connect-src https://api.tfl.gov.uk https://tiles.openfreemap.org; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-3K01YyVRYazaTJSFz9hIoGYRdxy4w3ik6iloBXmlOcc='; style-src 'sha256-KL95sK0K6/NkdZEwG8VXmNi8neJxhQ0G5fd+LtQqAmU='; connect-src https://api.tfl.gov.uk https://tiles.openfreemap.org; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>London Nav demo</title>
   <meta name="description" content="London directions as smart glasses would show them. Phone demo, no glasses needed.">
   <style>:root {
@@ -72,6 +72,11 @@ form .primary { margin-top: 12px; }
 #steps .done { color: var(--soft); }
 #steps [aria-current] { background: var(--field); font-weight: 700; }
 footer { margin-top: 32px; color: var(--soft); font-size: .8125rem; }
+footer details { margin-top: 4px; font-size: .9375rem; }
+footer summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
+footer h3 { margin: 12px 0 4px; font-size: inherit; }
+footer ul { margin: 0; padding-left: 20px; }
+#forget { margin: 12px 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #sample { width: 100%; margin: 10px 0 0; }
 h1 + .soft { margin-bottom: 14px; }
@@ -1247,6 +1252,9 @@ async function refreshBoard(card, every) {
 
 // --- Planning --------------------------------------------------------------------------
 
+// Four decimals is about 10 m: as good as the GPS, and no more than TfL needs.
+const coordinates = (fix) => `${fix.latitude.toFixed(4)},${fix.longitude.toFixed(4)}`;
+
 async function currentPlace() {
   if (!can('location.getCurrentPosition')) {
     throw new Error('Location is not allowed. Type a starting point instead.');
@@ -1262,7 +1270,7 @@ async function currentPlace() {
     }[error.code] ?? 'Could not find your location. Type a starting point instead.');
   }
   if (!inLondon(fix)) throw new Error('You are outside London. Type a starting point in London to plan a route.');
-  return { q: `${fix.latitude.toFixed(6)},${fix.longitude.toFixed(6)}`, label: 'Current location' };
+  return { q: coordinates(fix), label: 'Current location' };
 }
 
 /** Returns whether there is something to choose from in the results list. */
@@ -1459,7 +1467,7 @@ async function replan() {
   const old = trip;
   const fix = lastFix && Date.now() - lastFix.timestamp < FIX_MAX_AGE_MS ? lastFix : null;
   setPlace('from', null);
-  if (fix) chosen.from = { q: `${fix.latitude.toFixed(6)},${fix.longitude.toFixed(6)}`, label: '' };
+  if (fix) chosen.from = { q: coordinates(fix), label: '' };
   setPlace('to', old.to);
   $('replan').disabled = true;
   const found = await search();
@@ -1600,6 +1608,13 @@ $('next').addEventListener('click', () => goTo(trip.progress.index + 1));
 $('prev').addEventListener('click', () => goTo(trip.progress.index - 1));
 $('end').addEventListener('click', endTrip);
 $('replan').addEventListener('click', () => void replan());
+$('forget').addEventListener('click', () => {
+  recents = [];
+  save('recents', null);
+  $('results').replaceChildren();
+  setStatus('Recent places deleted.');
+  window.scrollTo(0, 0);
+});
 
 async function start() {
   try {
@@ -1629,9 +1644,12 @@ async function start() {
     setInterval(tick, TICK_MS);
     setStatus('');
     if (saved && Date.now() - saved.savedAt < RESUME_MS) beginTrip(saved);
-    else showPlan();
+    else {
+      if (saved) save('trip', null);
+      showPlan();
+    }
   } catch (error) {
-    setStatus(`Could not connect to the MemoMind app (${error.code ?? error.message}). Close and reopen this plugin.`, true);
+    setStatus(`Could not connect to the MemoMind app (${error.code ?? error.message}). Close and reopen this app.`, true);
   }
 }
 
@@ -1647,10 +1665,11 @@ void start();
       <h1>Where to?</h1>
       <p class="soft">A phone demo of directions made for smart glasses. The black screen shows what the glasses would show.</p>
       <form id="search">
+        <label for="from">Starting from</label>
+        <input id="from" placeholder="Current location" aria-describedby="from-note" autocomplete="off" enterkeyhint="next" maxlength="100">
+        <p id="from-note" class="soft">Leave empty to use your location. It is sent to TfL to plan the route.</p>
         <label for="to">Destination</label>
         <input id="to" placeholder="Station, postcode or place" autocomplete="off" enterkeyhint="search" maxlength="100" required>
-        <label for="from">Starting from</label>
-        <input id="from" placeholder="Current location" autocomplete="off" enterkeyhint="search" maxlength="100">
         <button id="go" class="primary" type="submit">Find routes</button>
       </form>
       <button id="sample" type="button">Try London Eye to Tower of London</button>
@@ -1684,8 +1703,29 @@ void start();
       <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> Data from
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>.
       Unofficial app, not affiliated with or endorsed by TfL.
-      Your start and destination go to TfL to plan the route, and the map server sees which area you load.
-      Recent places and your current journey are kept only in this browser.
+      <details>
+        <summary>Privacy policy</summary>
+        <p>Last updated 1 January 2027. There is no account, advertising or analytics, and the developer receives none of your data.</p>
+        <h3>What is used, and why</h3>
+        <ul>
+          <li>Your location, only if you allow it: to start from where you are and to move walking directions along. It is read when you search without a starting point and during a journey. It stops when you end the journey or close the app.</li>
+          <li>The places you type: to plan the route.</li>
+          <li>Recent places and the current journey: saved by the app on this phone so you can use them again.</li>
+        </ul>
+        <h3>Who receives it</h3>
+        <ul>
+          <li>Transport for London (UK) receives your start, including your location to about 10 metres when you use it, your destination, and the stops and lines you need times for. <a href="https://tfl.gov.uk/corporate/privacy-and-cookies/" target="_blank" rel="noopener">TfL privacy policy</a></li>
+          <li>OpenFreeMap (Hyperknot Software Kft., Hungary; servers in Germany and Finland, delivered worldwide by Cloudflare) receives which map squares are loaded around your route. <a href="https://openfreemap.org/privacy/" target="_blank" rel="noopener">OpenFreeMap privacy policy</a></li>
+        </ul>
+        <p>Like any website, both also see your phone's internet address. Connections are encrypted.</p>
+        <h3>Your choices</h3>
+        <p>Turn location off in your phone or app permissions and type a starting point instead. "End journey" deletes the saved journey; one older than 3 hours is deleted the next time the app opens. Recent places stay until you delete them here or remove the app. For data held by TfL or OpenFreeMap, contact them. For anything else, use the contact on this app's store page.</p>
+        <button id="forget" type="button">Delete recent places</button>
+      </details>
+      <details>
+        <summary>Terms of use</summary>
+        <p>This app is free and covers London only. Routes, times and maps come from other services and can be late, wrong or missing, and underground the position is an estimate. Always follow station signs, staff and traffic, and look up when you cross a road. Do not use it while driving or cycling. It is provided as is, without a guarantee that it will always work. Nothing here limits rights the law gives you.</p>
+      </details>
     </footer>
   </main>
 </body>

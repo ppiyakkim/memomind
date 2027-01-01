@@ -117,6 +117,9 @@ async function refreshBoard(card, every) {
 
 // --- Planning --------------------------------------------------------------------------
 
+// Four decimals is about 10 m: as good as the GPS, and no more than TfL needs.
+const coordinates = (fix) => `${fix.latitude.toFixed(4)},${fix.longitude.toFixed(4)}`;
+
 async function currentPlace() {
   if (!can('location.getCurrentPosition')) {
     throw new Error('Location is not allowed. Type a starting point instead.');
@@ -132,7 +135,7 @@ async function currentPlace() {
     }[error.code] ?? 'Could not find your location. Type a starting point instead.');
   }
   if (!inLondon(fix)) throw new Error('You are outside London. Type a starting point in London to plan a route.');
-  return { q: `${fix.latitude.toFixed(6)},${fix.longitude.toFixed(6)}`, label: 'Current location' };
+  return { q: coordinates(fix), label: 'Current location' };
 }
 
 /** Returns whether there is something to choose from in the results list. */
@@ -329,7 +332,7 @@ async function replan() {
   const old = trip;
   const fix = lastFix && Date.now() - lastFix.timestamp < FIX_MAX_AGE_MS ? lastFix : null;
   setPlace('from', null);
-  if (fix) chosen.from = { q: `${fix.latitude.toFixed(6)},${fix.longitude.toFixed(6)}`, label: '' };
+  if (fix) chosen.from = { q: coordinates(fix), label: '' };
   setPlace('to', old.to);
   $('replan').disabled = true;
   const found = await search();
@@ -470,6 +473,13 @@ $('next').addEventListener('click', () => goTo(trip.progress.index + 1));
 $('prev').addEventListener('click', () => goTo(trip.progress.index - 1));
 $('end').addEventListener('click', endTrip);
 $('replan').addEventListener('click', () => void replan());
+$('forget').addEventListener('click', () => {
+  recents = [];
+  save('recents', null);
+  $('results').replaceChildren();
+  setStatus('Recent places deleted.');
+  window.scrollTo(0, 0);
+});
 
 async function start() {
   try {
@@ -499,9 +509,12 @@ async function start() {
     setInterval(tick, TICK_MS);
     setStatus('');
     if (saved && Date.now() - saved.savedAt < RESUME_MS) beginTrip(saved);
-    else showPlan();
+    else {
+      if (saved) save('trip', null);
+      showPlan();
+    }
   } catch (error) {
-    setStatus(`Could not connect to the MemoMind app (${error.code ?? error.message}). Close and reopen this plugin.`, true);
+    setStatus(`Could not connect to the MemoMind app (${error.code ?? error.message}). Close and reopen this app.`, true);
   }
 }
 

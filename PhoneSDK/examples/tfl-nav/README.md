@@ -1,4 +1,4 @@
-# London Nav for MemoMind
+# London Nav
 
 London door-to-door navigation on the glasses: a 3D view of the next turn for walking, buses and trams,
 live arrivals on your platform, and where to get off. Runs on the existing **GM Web Bridge** GMP (`com.gm.example.web-bridge`).
@@ -31,7 +31,7 @@ From `PhoneSDK`:
 ```sh
 node --test tools/test/tfl-nav.test.mjs
 node tools/run-browser-studio.mjs --plugin examples/tfl-nav
-node tools/build-mmpkg.mjs examples/tfl-nav dist/tfl-nav-0.4.3.mmpkg
+node tools/build-mmpkg.mjs examples/tfl-nav dist/london-nav-1.0.0.mmpkg
 ```
 
 `node tools/tfl-nav-demo/build.mjs` builds the same app as one web page for phones without glasses,
