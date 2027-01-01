@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src https://api.tfl.gov.uk; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>TfL MemoMind Edition</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="plugin.js"></script>
+</head>
+<body>
+  <main>
+    <p id="status" role="status">Connecting…</p>
+
+    <section id="plan" hidden>
+      <h1>Where to?</h1>
+      <form id="search">
+        <label for="to">Destination</label>
+        <input id="to" placeholder="Station, postcode or place" autocomplete="off" enterkeyhint="search" maxlength="100" required>
+        <label for="from">Starting from</label>
+        <input id="from" placeholder="Current location" autocomplete="off" enterkeyhint="search" maxlength="100">
+        <button id="go" class="primary" type="submit">Find routes</button>
+      </form>
+      <div id="results"></div>
+    </section>
+
+    <section id="nav" hidden>
+      <canvas id="hud" width="560" height="272" aria-hidden="true"></canvas>
+      <p id="spoken" class="sr-only" aria-live="polite"></p>
+      <p id="device"></p>
+      <div class="controls">
+        <button id="prev" type="button">Previous</button>
+        <button id="next" class="primary" type="button">Next step</button>
+      </div>
+      <div id="alerts"></div>
+      <ol id="steps"></ol>
+      <div class="controls">
+        <button id="replan" type="button">Replan from here</button>
+        <button id="end" type="button">End journey</button>
+      </div>
+    </section>
+
+    <footer>
+      Powered by TfL Open Data. Contains OS data © Crown copyright and database rights and
+      Geomni UK Map data © and database rights. Unofficial app, not affiliated with or endorsed by TfL.
+    </footer>
+  </main>
+</body>
+</html>

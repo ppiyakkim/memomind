@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { lz4CompressBlock } from '../../examples/tfl-nav/hud.js';
+import {
+  buildCards, describe, distance, parseChoices, parseRoutes, pathText, pickArrivals, serves, track,
+} from '../../examples/tfl-nav/nav.js';
+
+// Shapes and IDs below were taken from live api.tfl.gov.uk responses.
+const walk = (steps, end) => ({
+  mode: { id: 'walking', name: 'walking' }, duration: 5, distance: 300,
+  instruction: { steps }, departurePoint: {}, arrivalPoint: end, routeOptions: [{ name: '', directions: [''] }],
+  path: { stopPoints: [] }, disruptions: [],
+});
+const step = (turnDirection, streetName, metres, latitude, longitude, sky) => ({
+  turnDirection, streetName, distance: metres, latitude, longitude, skyDirectionDescription: sky,
+});
+const waterloo = { naptanId: '940GZZLUWLO', commonName: 'Waterloo Underground Station', lat: 51.503, lon: -0.1148 };
+const oxford = { naptanId: '940GZZLUOXC', commonName: 'Oxford Circus Underground Station', lat: 51.515, lon: -0.1415 };
+const journey = {
+  legs: [
+    walk([
+      step('STRAIGHT', "The Queen's Walk", 100, 51.5000, -0.1200, 'NorthEast'),
+      step('STRAIGHT', '', 50, 51.5009, -0.1200),
+      step('LEFT', 'Belvedere Road', 110, 51.5015, -0.1200),
+      step('RIGHT', 'Leake Street', 90, 51.5025, -0.1200),
+    ], waterloo),
+    {
+      mode: { id: 'tube', name: 'tube' }, duration: 6, departureTime: '2027-01-01T16:12:00',
+      departurePoint: waterloo, arrivalPoint: oxford,
+      routeOptions: [{ name: 'Bakerloo', directions: ['Harrow & Wealdstone Underground Station'], lineIdentifier: { id: 'bakerloo' } }],
+      path: { stopPoints: [{}, {}, {}, {}] }, disruptions: [],
+    },
+  ],
+};
+const cards = buildCards(journey);
+const fix = (latitude, longitude, accuracy = 10) => ({ latitude, longitude, accuracy, timestamp: 1000 });
+
+test('a journey becomes turn, board, ride and arrive cards', () => {
+  assert.deepEqual(cards.map((card) => card.turn ?? card.kind), ['LEFT', 'RIGHT', 'ARRIVE', 'board', 'ride', 'arrive']);
+  assert.equal(cards[0].meters, 150, 'straight-on steps are folded into the distance to the next turn');
+  assert.equal(cards[0].along, "Head north-east on The Queen's Walk");
+  assert.equal(cards[3].stop, 'Waterloo');
+  assert.equal(cards[3].departs, '16:12');
+});
+
+test('buses use the pole ID, because their naptanId is often missing', () => {
+  const [board] = buildCards({ legs: [{
+    ...journey.legs[1], mode: { id: 'bus', name: 'bus' },
+    departurePoint: { individualStopId: '490000254Z', stopLetter: 'V', commonName: 'Waterloo Station', lat: 51.5, lon: -0.1 },
+  }] });
+  assert.equal(board.stopId, '490000254Z');
+  assert.equal(board.letter, 'V');
+});
+
+test('GPS advances a turn only after passing it', () => {
+  let progress = { index: 0 };
+  progress = track(progress, cards, fix(51.5010, -0.1200));
+  assert.equal(progress.index, 0);
+  progress = track(progress, cards, fix(51.5014, -0.1200));
+  assert.equal(progress.index, 0, 'at the corner the turn must stay on screen');
+  progress = track(progress, cards, fix(51.5018, -0.1200));
+  assert.equal(progress.index, 1);
+  assert.equal(progress.offRoute, false);
+});
+
+test('a missed turn is recovered, the station ends the walk, and vague fixes are ignored', () => {
+  assert.equal(track({ index: 0 }, cards, fix(51.5025, -0.1200)).index, 1);
+  assert.equal(track({ index: 0 }, cards, fix(51.5025, -0.1200, 500)).index, 0);
+  assert.equal(track({ index: 2 }, cards, fix(51.503, -0.1148)).index, 3);
+  assert.equal(track({ index: 0 }, cards, fix(51.5200, -0.1200)).offRoute, true);
+  assert.equal(track({ index: 5 }, cards, fix(51.5200, -0.1200)).index, 5);
+});
+
+test('distance is right to within a metre over 1 km', () => {
+  assert.ok(Math.abs(distance({ lat: 51.5, lon: -0.1 }, { lat: 51.509, lon: -0.1 }) - 1000.8) < 1);
+});
+
+const northern = parseRoutes('northern', { orderedLineRoutes: [
+  { name: 'Edgware  &harr;  Morden  via Bank', naptanIds: ['EDG', 'CTN', 'EUS', 'BNK', 'KNG', 'MDN'] },
+  { name: 'Edgware  &harr;  Morden  via Charing Cross', naptanIds: ['EDG', 'CTN', 'EUS', 'CHX', 'KNG', 'MDN'] },
+  { name: 'Morden  &harr;  Edgware  via Bank', naptanIds: ['MDN', 'KNG', 'BNK', 'EUS', 'CTN', 'EDG'] },
+] });
+const train = (destinationNaptanId, towards, extra = {}) => ({
+  lineId: 'northern', lineName: 'Northern', destinationNaptanId, towards, destinationName: towards,
+  direction: 'inbound', expectedArrival: '2027-01-01T16:05:00Z', ...extra,
+});
+
+test('only trains that reach our stop are offered, whatever `direction` claims', () => {
+  const card = { mode: 'tube', lineIds: ['northern'], stopId: 'CTN', alightId: 'BNK' };
+  assert.equal(serves(train('MDN', 'Morden via Bank'), card, northern), true);
+  assert.equal(serves(train('MDN', 'Morden via CX'), card, northern), false, 'wrong branch');
+  assert.equal(serves(train('EDG', 'Edgware via Bank'), card, northern), false, 'wrong way');
+  assert.equal(serves(train('EUS', 'Euston'), card, northern), false, 'terminates early');
+  assert.equal(serves(train('BNK', 'Bank'), card, northern), true, 'terminates at our stop');
+  assert.equal(serves(train(undefined, 'Check front of train'), card, northern), false);
+  const loop = parseRoutes('circle', { orderedLineRoutes: [{ name: '', naptanIds: ['ERC', 'VIC', 'ERC', 'HSC'] }] });
+  assert.equal(serves({ lineId: 'circle', destinationNaptanId: 'HSC' }, { stopId: 'ERC', alightId: 'HSC' }, loop), true);
+});
+
+test('live times replace the timetable, and the timetable returns without them', () => {
+  const card = { mode: 'tube', lineIds: ['northern'], stopId: 'CTN', alightId: 'BNK' };
+  const arrivals = pickArrivals([
+    train('MDN', 'Morden via Bank', { vehicleId: '2', expectedArrival: '2027-01-01T16:09:30Z' }),
+    train('MDN', 'Morden via Bank', { vehicleId: '1', platformName: 'Southbound - Platform 2' }),
+    train('MDN', 'Morden via Bank', { vehicleId: '1' }),
+    train('EDG', 'Edgware', { vehicleId: '3', expectedArrival: '2027-01-01T16:01:00Z' }),
+  ], card, northern);
+  const state = { cards, progress: { index: 3 }, arrive: '16:23', now: Date.parse('2027-01-01T16:03:00Z') };
+  const view = describe({ ...state, arrivals });
+  assert.equal(view.big, '2 min');
+  assert.equal(view.sub, 'Southbound, Platform 2 · then 6 min');
+  assert.equal(describe({ ...state, arrivals: [] }).big, '16:12');
+  assert.match(describe({ ...state, arrivals: [] }).sub, /^Scheduled/);
+});
+
+test('the ride card warns before the stop without GPS', () => {
+  const view = (minutes) => describe({ cards, progress: { index: 4, enteredAt: 0 }, arrivals: [], now: minutes * 60000 });
+  assert.equal(view(1).head, 'Get off at');
+  assert.equal(view(4.5).head, 'Get off soon');
+  assert.match(view(20).sub, /check station signs/);
+});
+
+test('ambiguous places list stations first', () => {
+  const { field, options } = parseChoices({
+    fromLocationDisambiguation: { matchStatus: 'identified' },
+    toLocationDisambiguation: { matchStatus: 'list', disambiguationOptions: [
+      { parameterValue: '51.5,-0.1', place: { commonName: 'City of Westminster, So Paddington' } },
+      { parameterValue: '1000174', place: { commonName: 'Paddington (London), Paddington Station', modes: ['national-rail', 'bus'] } },
+    ] },
+  });
+  assert.equal(field, 'to');
+  assert.deepEqual(options[0], { q: '1000174', label: 'Paddington Station', rank: 0, area: 'Paddington (London) · station' });
+});
+
+test('path text drops characters TfL rejects but keeps coordinates', () => {
+  assert.equal(pathText('M&S / Bank?'), 'M%20S%20Bank');
+  assert.equal(pathText('51.5,-0.1'), '51.5%2C-0.1');
+});
+
+// Minimal independent decoder: the bitmap the glasses unpack must equal the one we drew.
+function unpack(input, size) {
+  const out = [];
+  let at = 0;
+  const extend = (length) => { let byte = 255; while (length >= 15 && byte === 255) { byte = input[at++]; length += byte; } return length; };
+  while (at < input.length) {
+    const token = input[at++];
+    for (let n = extend(token >> 4); n > 0; n -= 1) out.push(input[at++]);
+    if (at >= input.length) break;
+    const back = input[at++] | (input[at++] << 8);
+    for (let n = extend(token & 15) + 4; n > 0; n -= 1) out.push(out[out.length - back]);
+  }
+  assert.equal(out.length, size);
+  return Uint8Array.from(out);
+}
+
+test('HUD bitmap survives LZ4', () => {
+  const pixels = Uint8Array.from({ length: 76160 }, (_, i) => (i % 280 < 40 ? (i * 7) & 255 : 0));
+  assert.deepEqual(unpack(lz4CompressBlock(pixels), pixels.length), pixels);
+});
