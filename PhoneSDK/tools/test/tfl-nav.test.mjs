@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { lz4CompressBlock } from '../../examples/tfl-nav/hud.js';
-import { holdBefore, nearest, parseRoads, project, routeAhead, slice, smooth } from '../../examples/tfl-nav/map.js';
+import { holdBefore, nearest, parseRoads, project, roadsNear, routeAhead, slice, smooth } from '../../examples/tfl-nav/map.js';
 import {
   buildCards, describe, diagramRows, distance, inLondon, parseChoices, parseRoutes, pathText, pickArrivals, placeFromCommand,
   serves, track,
@@ -263,4 +263,25 @@ test('a hub without a station ID still gets live times', () => {
   assert.equal(board.stopId, '910GLIVSTLL');
   const [train1] = pickArrivals([train('BNK', 'Bank', { platformName: 'B' })], { mode: 'tube', lineIds: ['northern'], stopId: 'CTN', alightId: 'BNK' }, northern);
   assert.equal(train1.platform, 'Platform B');
+});
+
+test('map tiles load at most 4 at a time, and all of them arrive', async (t) => {
+  let active = 0;
+  let most = 0;
+  let tiles = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.endsWith('/planet')) return { ok: true, json: async () => ({ tiles: ['https://tiles.openfreemap.org/{z}/{x}/{y}.pbf'] }) };
+    active += 1;
+    tiles += 1;
+    most = Math.max(most, active);
+    await new Promise((resolve) => { setTimeout(resolve, 2); });
+    active -= 1;
+    return { ok: true, arrayBuffer: async () => new ArrayBuffer(0) };
+  });
+  let loaded = 0;
+  roadsNear(project([51.5, -0.12]), 1500, () => { loaded += 1; });
+  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  assert.ok(tiles > 4);
+  assert.equal(loaded, tiles);
+  assert.equal(most, 4);
 });

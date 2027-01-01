@@ -48,6 +48,8 @@ form .primary { margin-top: 12px; }
 .leg { padding: 2px 8px; border-radius: 4px; font-size: .875rem; font-weight: 600; background: var(--line, var(--field)); color: var(--line-ink, var(--ink)); }
 
 #hud { display: block; width: 100%; height: auto; border-radius: 12px; background: #000; }
+.credit { margin-top: 4px; text-align: right; color: var(--soft); font-size: .8125rem; }
+.credit a, footer a { color: inherit; }
 #device { margin-top: 8px; color: var(--soft); font-size: .9375rem; }
 .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
 #alerts details { padding: 10px 12px; margin-bottom: 8px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); }

@@ -155,6 +155,19 @@ async function loadTile(x, y) {
   return parseRoads(new Uint8Array(await response.arrayBuffer()), x, y);
 }
 
+// OpenFreeMap allows apps to save an area ahead of time with at most 4 parallel requests.
+const MAX_PARALLEL = 4;
+const waiting = [];
+let running = 0;
+
+async function inTurn(task) {
+  if (running < MAX_PARALLEL) running += 1; else await new Promise((resolve) => { waiting.push(resolve); });
+  try { return await task(); } finally {
+    const next = waiting.shift();
+    if (next) next(); else running -= 1;
+  }
+}
+
 /** Streets already loaded around a point. Missing tiles load in the background, then call `done`. */
 export function roadsNear([x, y], radiusMetres, done) {
   const reach = (radiusMetres / (WORLD_METRES / Math.cosh(Math.PI * (1 - 2 * y)))) * TILES;
@@ -168,7 +181,7 @@ export function roadsNear([x, y], radiusMetres, done) {
       if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value);
       const slot = { loading: true };
       cache.set(key, slot);
-      loadTile(tx, ty).then((roads) => { slot.roads = roads; done(); }, (error) => {
+      inTurn(() => loadTile(tx, ty)).then((roads) => { slot.roads = roads; done(); }, (error) => {
         // The route line is still drawn without streets, so this is not worth interrupting a walk.
         template = null;
         slot.retryAt = Date.now() + 30000;

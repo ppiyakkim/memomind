@@ -10,7 +10,8 @@ live arrivals on your platform, and where to get off. Runs on the existing **GM 
    previous one. Underground there is no GPS, so use the button after you board or change.
 
 No API key is needed. Routes and arrivals come from TfL, streets from OpenFreeMap; if the map
-cannot load, the route line is still drawn. Keep both credits in `index.html`. Only trains whose
+cannot load, the route line is still drawn. Keep the credits in `index.html`, including the
+ones right under the map. OpenFreeMap allows at most 4 parallel requests and 50 MB per saved area. Only trains whose
 route visits your stop are shown; see `serves()` in `nav.js`.
 
 On trains the glasses show a diagram of the stops left. There is no GPS or reliable internet
@@ -30,7 +31,7 @@ From `PhoneSDK`:
 ```sh
 node --test tools/test/tfl-nav.test.mjs
 node tools/run-browser-studio.mjs --plugin examples/tfl-nav
-node tools/build-mmpkg.mjs examples/tfl-nav dist/tfl-nav-0.4.0.mmpkg
+node tools/build-mmpkg.mjs examples/tfl-nav dist/tfl-nav-0.4.1.mmpkg
 ```
 
 The simulators report a fixed position in Shanghai, so type a London starting point there.
