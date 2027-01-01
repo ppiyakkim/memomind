@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { lz4CompressBlock } from '../../examples/tfl-nav/hud.js';
+import { parseRoads, project, routeAhead } from '../../examples/tfl-nav/map.js';
 import {
   buildCards, describe, distance, inLondon, parseChoices, parseRoutes, pathText, pickArrivals, placeFromCommand,
   serves, track,
@@ -171,4 +172,50 @@ function unpack(input, size) {
 test('HUD bitmap survives LZ4', () => {
   const pixels = Uint8Array.from({ length: 76160 }, (_, i) => (i % 280 < 40 ? (i * 7) & 255 : 0));
   assert.deepEqual(unpack(lz4CompressBlock(pixels), pixels.length), pixels);
+});
+
+test('the map turns so the route ahead points up', () => {
+  const path = [[51.5, -0.1], [51.5, -0.09], [51.51, -0.09]].map(project);
+  const [east, south] = routeAhead(path, project([51.5, -0.098])).up;
+  assert.ok(east > 0.999 && Math.abs(south) < 0.01);
+  const north = routeAhead(path, project([51.505, -0.0901]));
+  assert.ok(north.up[1] < -0.999);
+  assert.ok(Math.abs(north.metres * (path[1][0] - path[0][0]) - 693) < 5, 'map scale in metres');
+});
+
+test('roads are read from a vector tile and other layers are ignored', () => {
+  const bytes = (field, data) => [(field << 3) | 2, data.length, ...data];
+  const text = (field, value) => bytes(field, [...new TextEncoder().encode(value)]);
+  const zig = (n) => (n << 1) ^ (n >> 31);
+  const feature = bytes(2, [...bytes(2, [0, 0]), 24, 2, ...bytes(4, [9, zig(10), zig(20), 10, zig(5), zig(-4)])]);
+  const layer = (name) => bytes(3, [...text(1, name), ...feature, ...text(3, 'class'), ...bytes(4, text(1, 'primary')), 40, 64]);
+  const roads = parseRoads(Uint8Array.from([...layer('water'), ...layer('transportation')]), 8186, 5448);
+  assert.equal(roads.length, 1);
+  assert.equal(roads[0].rank, 2);
+  assert.deepEqual(roads[0].points, [[(8186 + 10 / 64) / 16384, (5448 + 20 / 64) / 16384], [(8186 + 15 / 64) / 16384, (5448 + 16 / 64) / 16384]]);
+});
+
+test('with a path, distance follows the street and a turn missed between fixes still advances', () => {
+  const path = [[51.5, -0.12], [51.5015, -0.12], [51.5015, -0.118], [51.5025, -0.118]];
+  const turns = [
+    { kind: 'walk', turn: 'RIGHT', leg: 0, meters: 167, lat: 51.5015, lon: -0.12 },
+    { kind: 'walk', turn: 'LEFT', leg: 0, meters: 139, lat: 51.5015, lon: -0.118 },
+    { kind: 'walk', turn: 'ARRIVE', leg: 0, meters: 111, lat: 51.5025, lon: -0.118 },
+  ];
+  assert.ok(Math.abs(track({ index: 1 }, turns, fix(51.5010, -0.12), path).gap - 194) < 3, 'round the corner, not across the block');
+  assert.equal(track({ index: 0 }, turns, fix(51.5015, -0.1193), path).index, 1);
+  assert.equal(track({ index: 0 }, turns, fix(51.5020, -0.118), path).index, 2, 'catches up past several turns');
+  assert.equal(track({ index: 0 }, turns, fix(51.5005, -0.12), path).index, 0);
+  assert.equal(track({ index: 0 }, turns, fix(51.5005, -0.1215), path).offRoute, true);
+});
+
+test('boarding a bus moves on to the ride, and leaving the route is reported at once', () => {
+  const path = [[51.5, -0.12], [51.51, -0.12]];
+  const bus = [{ kind: 'board', leg: 0, lat: 51.5, lon: -0.12 }, { kind: 'ride', leg: 0, lat: 51.51, lon: -0.12 }];
+  const waiting = track({ index: 0 }, bus, fix(51.5001, -0.12), path);
+  assert.equal(waiting.index, 0);
+  assert.equal(track(waiting, bus, fix(51.502, -0.12), path).index, 1);
+  const turns = [{ kind: 'walk', turn: 'LEFT', leg: 0, meters: 500, lat: 51.505, lon: -0.12 }, { kind: 'walk', turn: 'ARRIVE', leg: 0, lat: 51.51, lon: -0.12 }];
+  const lost = track(track({ index: 0 }, turns, fix(51.505, -0.12), path), turns, fix(51.505, -0.125), path);
+  assert.deepEqual([lost.index, lost.offRoute], [0, true]);
 });

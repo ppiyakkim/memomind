@@ -1,13 +1,15 @@
 import { createGMPlugin } from './vendor/gm-plugin-web-sdk.esm.js';
 import {
-  buildCards, cardText, clock, describe, hasLiveTimes, inLondon, nextBoard, parseChoices, parseRoutes, pathText,
+  buildCards, buildPaths, cardText, clock, distance, describe, hasLiveTimes, inLondon, nextBoard, parseChoices, parseRoutes, pathText,
   pickArrivals, placeFromCommand, track,
 } from './nav.js';
+import { project, roadsNear } from './map.js';
 import { HEIGHT, WIDTH, drawHud, lz4CompressBlock, toBase64, toGray4 } from './hud.js';
 
 const API = 'https://api.tfl.gov.uk';
 const TICK_MS = 5000;
 const ARRIVALS_MS = 30000;
+const MAP_STEP_METRES = 4;
 const RESUME_MS = 3 * 60 * 60 * 1000;
 const LINE_COLOURS = {
   bakerloo: '#b36305', central: '#e32017', circle: '#ffd300', district: '#00782a', elizabeth: '#6950a1',
@@ -29,7 +31,8 @@ let methods = null; // null: an older host that does not list what it granted, s
 let recents = [];
 const chosen = { from: null, to: null };
 let request = null;
-let trip = null; // { cards, progress, arrive, to }
+let trip = null; // { cards, paths, progress, arrive, to }
+let mapPlace = null; // last position drawn, so GPS jitter does not resend the map every second
 let lastFix = null;
 let watchId = null;
 let live = { key: '', items: [], fetchedAt: 0, loading: false };
@@ -240,7 +243,7 @@ function showPlan() {
 
 function startTrip(journey, to) {
   beginTrip({
-    cards: buildCards(journey), arrive: clock(journey.arrivalDateTime), to,
+    cards: buildCards(journey), paths: buildPaths(journey), arrive: clock(journey.arrivalDateTime), to,
     progress: { index: 0, enteredAt: Date.now() },
   });
 }
@@ -296,6 +299,7 @@ async function stopWatch() {
   const id = watchId;
   watchId = null;
   lastFix = null;
+  mapPlace = null;
   if (id) await gm.location.clearWatch(id).catch(() => {});
 }
 
@@ -310,10 +314,33 @@ async function replan() {
   if (!$('from').value) chosen.from = null;
 }
 
+function mapView() {
+  const { cards, paths, progress } = trip;
+  const card = cards[progress.index];
+  const path = paths?.[card.leg];
+  if (!path || card.kind === 'board') return null;
+  // Browsing ahead, or no GPS: show the street where this step begins instead.
+  const live = Boolean(lastFix) && progress.gap < 1000 + (card.meters ?? 5000);
+  const before = cards[progress.index - 1];
+  let place = before?.kind === 'walk' && before.leg === card.leg ? before : { lat: path[0][0], lon: path[0][1] };
+  if (live) {
+    place = { lat: lastFix.latitude, lon: lastFix.longitude };
+    if (mapPlace && distance(mapPlace, place) < MAP_STEP_METRES) place = mapPlace;
+    mapPlace = place;
+  }
+  const gap = live ? progress.gap : card.meters ?? 1000;
+  const scale = card.kind === 'ride' ? 3 : gap < 120 ? 0.9 : gap < 250 ? 1.6 : 2.5;
+  const here = project([place.lat, place.lon]);
+  return {
+    here, live, scale, target: project([card.lat, card.lon]), path: path.map(project),
+    roads: roadsNear(here, 320 * scale, render),
+  };
+}
+
 function render() {
   if (!trip) return;
   const view = describe({ ...trip, arrivals: live.items, now: Date.now() });
-  drawHud(hud, view);
+  drawHud(hud, view, mapView());
   const spoken = `${view.head}, ${view.big}`;
   if ($('spoken').textContent !== spoken) $('spoken').textContent = spoken;
   $('prev').disabled = trip.progress.index === 0;
@@ -425,7 +452,7 @@ async function start() {
     gm.location.onPosition((fix) => {
       if (!trip) return;
       lastFix = fix;
-      setProgress(track(trip.progress, trip.cards, fix));
+      setProgress(track(trip.progress, trip.cards, fix, trip.paths?.[trip.cards[trip.progress.index].leg]));
       // Position events keep arriving with the phone locked, when page timers may be throttled.
       void refreshArrivals();
     });

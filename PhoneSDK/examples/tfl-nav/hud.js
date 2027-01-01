@@ -1,3 +1,5 @@
+import { drawMap } from './map.js';
+
 // Draws one 560x272 GRAY_4 card. The raw bitmap (76,160 bytes) fits a single Bridge
 // image payload, so every update is atomic without multi-tile frames.
 export const WIDTH = 560;
@@ -17,9 +19,10 @@ function fitText(ctx, text, x, y, width, size, min, weight = 400) {
   ctx.fillText(shown, x, y);
 }
 
-function drawIcon(ctx, icon) {
+function drawIcon(ctx, icon, x = 70, y = 104, scale = 1) {
   ctx.save();
-  ctx.translate(70, 104);
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
   ctx.lineWidth = 13;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -56,13 +59,46 @@ function drawIcon(ctx, icon) {
   ctx.restore();
 }
 
-export function drawHud(ctx, view) {
+const MAP = { x: 200, y: 0, width: WIDTH - 200, height: HEIGHT };
+
+/** Two lines at most; the second one shrinks or is cut if it still does not fit. */
+function wrapText(ctx, text, x, y, width, size, weight = 400) {
+  ctx.font = `${weight} ${size}px system-ui, sans-serif`;
+  const words = text.split(' ');
+  let first = words.shift();
+  while (words.length && ctx.measureText(`${first} ${words[0]}`).width <= width) first += ` ${words.shift()}`;
+  fitText(ctx, first, x, y, width, size, size * 0.7, weight);
+  if (words.length) fitText(ctx, words.join(' '), x, y + size * 1.2, width, size, size * 0.7, weight);
+}
+
+function drawMapCard(ctx, view, map) {
+  const width = MAP.x - 20;
+  if (view.icon === 'ALIGHT') {
+    fitText(ctx, view.head, 4, 36, width, 26, 18, 600);
+    wrapText(ctx, view.big, 4, 78, width, 34, 700);
+    ctx.fillStyle = '#ddd';
+    wrapText(ctx, view.sub, 4, 166, width, 21);
+  } else {
+    drawIcon(ctx, view.icon, 56, 54, 0.72);
+    if (view.alert) fitText(ctx, '!', 130, 66, 30, 44, 44, 800);
+    fitText(ctx, view.big, 4, 148, width, 54, 24, 700);
+    ctx.fillStyle = '#ddd';
+    wrapText(ctx, view.alert ? view.head : view.sub, 4, 176, width, 21);
+  }
+  ctx.fillStyle = '#ccc';
+  fitText(ctx, view.foot, 4, 236, width, 21, 15);
+  fitText(ctx, view.eta, 4, 262, width, 21, 15);
+  drawMap(ctx, MAP, map);
+}
+
+export function drawHud(ctx, view, map) {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
   ctx.fillStyle = '#fff';
   ctx.strokeStyle = '#fff';
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
+  if (map) { drawMapCard(ctx, view, map); return; }
   drawIcon(ctx, view.icon);
   const width = WIDTH - LEFT - 8;
   fitText(ctx, view.head, LEFT, 48, width - (view.alert ? 40 : 0), 30, 20, 600);

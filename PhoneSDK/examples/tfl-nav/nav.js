@@ -1,4 +1,5 @@
 // Journey logic only: no DOM, no Bridge, no network. Tested by tools/test/tfl-nav.test.mjs.
+import { nearest, project } from './map.js';
 
 const LIVE_MODES = new Set(['tube', 'dlr', 'overground', 'elizabeth-line', 'tram', 'bus']);
 const TURNS = {
@@ -16,6 +17,7 @@ const ARRIVE_RADIUS = 40;
 const MAX_ACCURACY = 65;
 const LOOKAHEAD = 3;
 const GET_OFF_METERS = 500;
+const OFF_ROUTE_METERS = 50;
 
 export const clock = (localIso) => String(localIso ?? '').slice(11, 16);
 
@@ -96,16 +98,33 @@ export function buildCards(journey) {
   return cards;
 }
 
-/** Advance progress from one GPS fix. Returns a new progress object. */
-export function track(progress, cards, fix) {
+/** Street-level geometry per leg: [lat, lon] pairs. Trains have none; a map is no help in a tunnel. */
+export const buildPaths = (journey) => journey.legs.map((leg) => {
+  if (!['walking', 'bus', 'tram'].includes(leg.mode.id)) return null;
+  try {
+    const points = JSON.parse(leg.path.lineString).map(([lat, lon]) => [+lat.toFixed(5), +lon.toFixed(5)]);
+    return points.length > 1 ? points : null;
+  } catch { return null; }
+});
+
+/**
+ * Advance progress from one GPS fix. Returns a new progress object. Walking distances follow
+ * the street when the path is known; boarding and alighting use straight lines.
+ */
+export function track(progress, cards, fix, path) {
   const card = cards[progress.index];
   const here = { lat: fix.latitude, lon: fix.longitude };
-  const gap = distance(here, card);
+  const route = card.kind === 'walk' ? path?.map((point) => project(point)) : null;
+  const me = route && nearest(route, project([here.lat, here.lon]));
+  const onRoute = Boolean(me) && me.off < OFF_ROUTE_METERS + fix.accuracy;
+  const ahead = (target) => nearest(route, project([target.lat, target.lon])).at - me.at;
+  const gapTo = (target) => (onRoute ? Math.max(0, ahead(target)) : distance(here, target));
+  const gap = gapTo(card);
   const next = { ...progress, gap, offRoute: false };
   // A vague fix (tunnel, cell tower) may move the distance but must never change the step.
   if (card.kind === 'arrive' || fix.accuracy > MAX_ACCURACY) return next;
   const go = (index, closest = Infinity) => ({
-    ...progress, index, closest, gap: distance(here, cards[index]), offRoute: false, enteredAt: fix.timestamp,
+    ...progress, index, closest, gap: cards[index].leg === card.leg ? gapTo(cards[index]) : distance(here, cards[index]), offRoute: false, enteredAt: fix.timestamp,
   });
 
   if (card.kind === 'walk') {
@@ -119,7 +138,12 @@ export function track(progress, cards, fix) {
       if (candidate < RULES.walk.near && candidate < bestGap) { best = index; bestGap = candidate; }
     }
     if (best !== progress.index) return go(best, bestGap);
-    next.offRoute = gap > card.meters + 120 + fix.accuracy;
+    next.offRoute = me ? !onRoute : gap > card.meters + 120 + fix.accuracy;
+    // Already past the turn, even if no fix landed on the corner itself.
+    let index = progress.index;
+    while (onRoute && cards[index].turn !== 'ARRIVE' && ahead(cards[index]) < -Math.max(RULES.walk.leave, fix.accuracy / 2)) index += 1;
+    if (index !== progress.index) return go(index);
+    if (next.offRoute) return next;
   }
   const rule = RULES[card.kind];
   next.closest = Math.min(progress.closest ?? Infinity, gap);

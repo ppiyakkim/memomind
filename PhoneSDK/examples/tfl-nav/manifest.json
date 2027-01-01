@@ -1,13 +1,13 @@
 {
   "id": "com.memomind.example.tfl-nav",
-  "name": "TfL MemoMind Edition",
-  "version": "0.1.0",
+  "name": "London Nav for MemoMind",
+  "version": "0.2.0",
   "entry": "index.html",
   "bridgeVersion": "2.0",
   "schemaVersion": 2,
   "permissionPolicyVersion": 1,
   "permissions": [
-    { "name": "network", "required": true, "reason": "Plan journeys and read live arrivals from the TfL Unified API" },
+    { "name": "network", "required": true, "reason": "Plan journeys and read live arrivals from TfL, and load street maps" },
     { "name": "display", "required": true, "reason": "Show directions on the glasses" },
     { "name": "location.foreground", "required": false, "reason": "Start from where you are and advance walking directions" },
     { "name": "device.events", "required": false, "reason": "Change step with the glasses button",
